@@ -2,7 +2,7 @@
 
 namespace App\Services\Destinations;
 
-use App\Enums\Role;
+use App\Enums\Permission;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Company;
 use App\Models\Destination;
@@ -220,8 +220,10 @@ class Destinations
 
     public function tellStaff(int $companyId, string $kind, string $title, string $body, string $href): void
     {
-        $users = User::forCompany($companyId)->where('status', 'active')
-            ->role([Role::Admin->value, Role::ActivityManager->value, Role::Dispatcher->value])->get();
+        // Ceux qui tiennent l'annuaire : ils peuvent ouvrir le lien et trancher (permission retirée au compte : pas d'alerte)
+        $users = User::forCompany($companyId)->where('status', 'active')->whereNull('merchant_id')
+            ->permission(Permission::DestinationsManage->value)->get()
+            ->filter(fn (User $user) => $user->can(Permission::DestinationsManage->value));
         Notification::send($users, new DestinationAlert($kind, $title, $body, $href));
     }
 

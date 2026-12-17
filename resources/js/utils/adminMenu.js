@@ -40,7 +40,7 @@ export function adminMenuGroups(badges = {}) {
         { to: '/admin/marchands', icon: 'clients', label: 'Clients', permission: 'merchants.view' },
         // Clients sous contrat : forfait du mois, zones couvertes, livreurs attitrés
         { to: '/admin/contrats', icon: 'contrat', label: 'Contrats', permission: 'merchants.view', activities: DM, tags: DM },
-        { to: '/admin/annuaire', icon: 'annuaire', label: 'Annuaire', permission: 'merchants.view', activities: DM, tags: DM },
+        { to: '/admin/annuaire', icon: 'annuaire', label: 'Annuaire', permission: 'destinations.manage', activities: DM, tags: DM },
         { to: '/admin/stock', icon: 'stock', label: 'Stock', permission: 'stock.manage', tags: ['ecommerce'] },
       ],
     },

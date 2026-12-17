@@ -100,7 +100,7 @@ class DestinationController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $this->authorizeStaff($request, true);
+        $this->authorizeStaff($request);
         $destination = Destination::create([...$this->validated($request), 'company_id' => $request->user()->company_id, 'source' => 'staff', 'created_by' => $request->user()->id]);
 
         return DestinationResource::make($destination->load('zone:id,name'))->response()->setStatusCode(201);
@@ -109,7 +109,7 @@ class DestinationController extends Controller
     /** Correction par l'équipe : un numéro vérifié enlève « à vérifier » si l'équipe le dit */
     public function update(Request $request, Destination $destination): DestinationResource
     {
-        $this->authorizeStaff($request, true);
+        $this->authorizeStaff($request);
         $destination->update($this->validated($request, true));
 
         return DestinationResource::make($destination->fresh()->load(['zone:id,name', 'locator:id,name', 'locations.user:id,name']));
@@ -117,7 +117,7 @@ class DestinationController extends Controller
 
     public function destroy(Request $request, Destination $destination): JsonResponse
     {
-        $this->authorizeStaff($request, true);
+        $this->authorizeStaff($request);
         $destination->delete();
 
         return response()->json(['data' => ['deleted' => true]]);
@@ -126,7 +126,7 @@ class DestinationController extends Controller
     /** Doublons : les autres fiches sont regroupées dans celle-ci (numéros, informations, courses, positions) */
     public function merge(Request $request, Destination $destination): DestinationResource
     {
-        $this->authorizeStaff($request, true);
+        $this->authorizeStaff($request);
         $data = $request->validate(['ids' => ['required', 'array', 'min:1', 'max:20'], 'ids.*' => ['integer', 'different:'.$destination->id]]);
 
         DB::transaction(function () use ($destination, $data) {
@@ -157,7 +157,7 @@ class DestinationController extends Controller
     /** Import : essai (rapport) puis enregistrement */
     public function import(Request $request, DestinationImporter $importer): JsonResponse
     {
-        $this->authorizeStaff($request, true);
+        $this->authorizeStaff($request);
         $request->validate(['file' => ['required', 'file', 'max:20480'], 'dry_run' => ['sometimes', 'boolean']], [], ['file' => 'fichier']);
         $file = $request->file('file');
         $extension = strtolower($file->getClientOriginalExtension() ?: (string) $file->extension());
@@ -172,7 +172,7 @@ class DestinationController extends Controller
     /** Position posée par l'équipe (carte), ou position relevée choisie pour trancher un écart */
     public function locate(Request $request, Destination $destination): DestinationResource
     {
-        $this->authorizeStaff($request, true);
+        $this->authorizeStaff($request);
         $data = $request->validate([
             'location_id' => ['nullable', 'integer'],
             'lat' => ['required_without:location_id', 'nullable', 'numeric', 'between:-90,90'],
@@ -256,10 +256,14 @@ class DestinationController extends Controller
         return $data;
     }
 
-    private function authorizeStaff(Request $request, bool $manage = false): void
+    /**
+     * Écran de l'annuaire (liste, fiche, corrections, import) : le droit « Gérer l'annuaire » suffit et lui seul
+     * l'ouvre, sans rien donner sur les clients (et « Voir les clients » ne l'ouvre pas).
+     */
+    private function authorizeStaff(Request $request): void
     {
         $user = $request->user();
         abort_unless($user->merchant_id === null && ! $user->isCourier()
-            && $user->can(($manage ? Permission::DestinationsManage : Permission::MerchantsView)->value), 403);
+            && $user->can(Permission::DestinationsManage->value), 403);
     }
 }
