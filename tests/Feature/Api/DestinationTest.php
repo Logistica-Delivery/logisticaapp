@@ -358,6 +358,7 @@ class DestinationTest extends TestCase
         $this->assertTrue($this->dispatcher->can('merchants.view'));
         $this->getJson('/api/v1/destinations')->assertForbidden();
         $this->getJson("/api/v1/destinations/{$itwa->id}")->assertForbidden();
+        $this->getJson('/api/v1/destination-sectors')->assertForbidden();
 
         // Gérer l'annuaire, sans aucun droit sur les clients : l'annuaire entier, pas les clients
         $keeper = $this->userWithRole(Role::FleetManager);
@@ -366,6 +367,7 @@ class DestinationTest extends TestCase
         Sanctum::actingAs($keeper);
         $this->getJson('/api/v1/destinations')->assertOk()->assertJsonPath('meta.total', Destination::count());
         $this->getJson("/api/v1/destinations/{$itwa->id}")->assertOk();
+        $this->getJson('/api/v1/destination-sectors')->assertOk();
         $this->putJson("/api/v1/destinations/{$itwa->id}", ['acronym' => 'ITWA-CI'])->assertOk()->assertJsonPath('data.acronym', 'ITWA-CI');
         $this->postJson('/api/v1/destinations', ['name' => 'Pharmacie du Port', 'zone_id' => $this->plateau->id])->assertCreated();
         $this->getJson('/api/v1/merchants')->assertForbidden();
