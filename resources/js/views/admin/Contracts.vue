@@ -55,6 +55,9 @@
               <div v-if="p.has_forfait" class="text-xs text-slate-600">Zones : {{ p.zones?.length ? (p.zones.length > 5 ? `${p.zones.slice(0, 5).map((z) => z.name).join(', ')}… (${p.zones.length})` : p.zones.map((z) => z.name).join(', ')) : 'communes « Forfait »' }}</div>
               <div v-if="p.couriers?.length" class="text-xs text-slate-600">Livreurs : {{ p.couriers.map((c) => c.name).join(', ') }}</div>
               <button v-if="p.formula === 'mad_contract'" type="button" class="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-blue-700" @click="routinesOf = p"><Icone nom="itineraire" taille="petite" /> Parcours et lieu de pointage</button>
+              <button type="button" :class="['mt-1 flex items-center gap-1 text-xs font-semibold', p.documents_count ? 'text-emerald-700' : 'text-amber-700']" @click="papersOf = p">
+                <Icone nom="document" taille="petite" /> {{ p.documents_count ? `${p.documents_count} papier${p.documents_count > 1 ? 's' : ''} joint${p.documents_count > 1 ? 's' : ''}` : 'Sans contrat papier' }}
+              </button>
             </td>
             <td data-label="Période" class="p-2 whitespace-nowrap">
               du {{ date(p.starts_on) }}<template v-if="p.ends_on"><br>au {{ date(p.ends_on) }}</template>
@@ -121,6 +124,9 @@
     <Modal :open="!!routinesOf" :title="routinesOf ? `Parcours · ${routinesOf.merchant?.business_name}` : ''" wide @close="routinesOf = null">
       <RoutineList v-if="routinesOf" :list-url="`/billing-plans/${routinesOf.id}/routines`" :create-url="`/billing-plans/${routinesOf.id}/routines`" update-url="/routines" :editable="canEditRoutines" />
     </Modal>
+    <Modal :open="!!papersOf" :title="papersOf ? `Contrat papier · ${papersOf.merchant?.business_name}` : ''" @close="papersOf = null">
+      <ContractPapers v-if="papersOf" :id="papersOf.id" type="billing_plan" @changed="load" />
+    </Modal>
     <BillingPlanModal :open="!!open" :merchant="open" :initial-formula="pickFormula" @close="open = null; pickFormula = null" @saved="load" />
     <SupplementsModal :open="!!supplementFor" :merchant="supplementFor?.merchant" :activity="supplementFor?.activity" @close="supplementFor = null" @saved="load" />
   </div>
@@ -132,6 +138,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import http from '../../bootstrap/axios'
 import BillingPlanModal from '../../components/BillingPlanModal.vue'
+import ContractPapers from '../../components/contracts/ContractPapers.vue'
 import SupplementsModal from '../../components/SupplementsModal.vue'
 import Modal from '../../components/Modal.vue'
 import RoutineList from '../../components/routines/RoutineList.vue'
@@ -145,6 +152,8 @@ const route = useRoute()
 const canManage = computed(() => auth.can('rates.manage'))
 // Parcours des livreurs en MAD : contrats ou dispatch
 const routinesOf = ref(null)
+// Contrat dont on ouvre les papiers (contrat signé, avenant…)
+const papersOf = ref(null)
 const canEditRoutines = computed(() => auth.can('rates.manage') || auth.can('orders.dispatch'))
 const STATES = [
   { value: 'current', label: 'En cours' },

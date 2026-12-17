@@ -3,8 +3,8 @@
 Application de livraison pour **une seule entreprise** (Laravel 12, Vue 3, PWA, Capacitor), reprise de Delivery App
 (`habibou84/deliverynew`) sans la partie plateforme : ni super administrateur, ni abonnements, ni sous-domaines.
 Elle est servie à `https://app.logisticadelivery.com` (Docker derrière Apache, voir `docs/DEPLOIEMENT.md`).
-L'application e-commerçant **Jibiat Marchand** (`habibou84/ecommerce`) s'y connecte par l'API publique
-`/api/public/v1` (clés d'API) et ses webhooks. Le code commun est dans `habibou84/socle`.
+Aucun contrat avec Jibiat Marchand (`habibou84/ecommerce`) : les évolutions ne tiennent pas compte de cette application.
+Le code commun (argent, téléphones, webhooks) vient de la bibliothèque `habibou84/socle`.
 
 ## Langue
 Toujours répondre en français. Textes de l'interface, messages, commits et PR en français.
@@ -54,6 +54,3 @@ npm run build                                      # build front-end
 ```
 Si PostgreSQL ou Redis sont arrêtés : `service postgresql start; service redis-server start`.
 Attention aux écarts SQLite / PostgreSQL (dates : utiliser `DATE()`, pas `CAST(... AS DATE)`).
-
-
-

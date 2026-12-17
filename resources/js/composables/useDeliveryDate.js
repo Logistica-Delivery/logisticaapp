@@ -27,18 +27,25 @@ export function useDeliveryDate(form) {
   const today = computed(() => day.value?.today || isoDay(0))
   const tomorrow = computed(() => isoDay(1, today.value))
   const closed = computed(() => !!day.value?.closed)
+  // Administrateur et dispatch : « Aujourd'hui » reste possible après la fermeture, avec confirmation
+  const forcible = computed(() => closed.value && !!day.value?.can_force_today)
   const closedReason = computed(() => (day.value?.reason === 'cutoff'
     ? `Livraisons d'aujourd'hui closes depuis ${day.value.cutoff_time}`
     : 'Livraisons d\'aujourd\'hui fermées par l\'agence'))
 
   const options = computed(() => [
-    { value: 'today', label: 'Aujourd\'hui', description: closed.value ? 'fermé' : shortDay(today.value), disabled: closed.value },
+    {
+      value: 'today',
+      label: 'Aujourd\'hui',
+      description: !closed.value ? shortDay(today.value) : (forcible.value ? (day.value?.reason === 'cutoff' ? 'heure limite passée' : 'journée fermée') : 'fermé'),
+      disabled: closed.value && !forcible.value,
+    },
     { value: 'tomorrow', label: 'Demain', description: shortDay(tomorrow.value) },
     { value: 'other', label: 'Autre', description: 'calendrier' },
   ])
 
   // Premier jour possible dans le calendrier
-  const minDate = computed(() => (closed.value ? tomorrow.value : today.value))
+  const minDate = computed(() => (closed.value && !forcible.value ? tomorrow.value : today.value))
 
   watch(when, (value) => {
     if (value === 'today') form.delivery_scheduled_date = today.value
@@ -49,7 +56,7 @@ export function useDeliveryDate(form) {
 
   // Journée fermée pendant la saisie : « Aujourd'hui » n'est plus possible
   watch(closed, (isClosed) => {
-    if (isClosed && (when.value === 'today' || (when.value === 'other' && form.delivery_scheduled_date && form.delivery_scheduled_date < tomorrow.value))) {
+    if (isClosed && !forcible.value && (when.value === 'today' || (when.value === 'other' && form.delivery_scheduled_date && form.delivery_scheduled_date < tomorrow.value))) {
       when.value = null
     }
   })
@@ -77,5 +84,5 @@ export function useDeliveryDate(form) {
     form.delivery_scheduled_date = null
   }
 
-  return { day, when, options, closed, closedReason, minDate, summary, isChosen, load, reset }
+  return { day, today, when, options, closed, forcible, closedReason, minDate, summary, isChosen, load, reset }
 }

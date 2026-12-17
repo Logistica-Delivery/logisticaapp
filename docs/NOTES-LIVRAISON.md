@@ -28,7 +28,7 @@ Application du livreur : recherche, familles avec leur nombre de motifs, motifs 
 s'affiche directement quand il y a 8 motifs ou moins.
 
 ## Notes de suivi (équipe)
-Fiche de la course › **Note de suivi** : En attente de l'adresse, En traitement, Contrat résilié, En déplacement,
+Fiche de la course › **Motif** : En attente de l'adresse, En traitement, Contrat résilié, En déplacement,
 Refus de se localiser, Changement de dénomination, Entreprise n'existe plus, Injoignable, Réceptionne le (date),
 Autres (note).
 

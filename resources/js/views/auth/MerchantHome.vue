@@ -72,10 +72,10 @@
     <section v-if="!nativeApp" id="suivi" class="bg-white border-y border-slate-200">
       <div class="max-w-3xl mx-auto px-4 py-12 text-center space-y-4">
         <h2 class="text-2xl font-bold">Vous attendez un colis ?</h2>
-        <p class="text-slate-600">Entrez le code de suivi reçu par WhatsApp ou SMS (il commence par LV-).</p>
+        <p class="text-slate-600">Entrez le numéro de la course reçu par WhatsApp ou SMS (par exemple E-000123).</p>
         <form class="flex flex-col sm:flex-row gap-3 max-w-lg mx-auto" @submit.prevent="track">
-          <label class="sr-only" for="tracking-code">Code de suivi</label>
-          <input id="tracking-code" v-model.trim="trackingCode" class="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-base uppercase focus:outline-none focus:ring-2 focus:ring-[var(--app-color)]" placeholder="LV-XXXX-XXXX" required>
+          <label class="sr-only" for="tracking-code">Numéro de la course</label>
+          <input id="tracking-code" v-model.trim="trackingCode" class="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-base uppercase focus:outline-none focus:ring-2 focus:ring-[var(--app-color)]" placeholder="E-000123" required>
           <button class="rounded-xl bg-slate-900 px-6 py-3 font-semibold text-white hover:bg-slate-700">Suivre</button>
         </form>
       </div>

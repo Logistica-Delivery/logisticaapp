@@ -47,10 +47,34 @@ return [
         'url' => env('WHATSAPP_QR_URL', 'http://whatsapp-qr:3000'),
         'api_key' => env('WHATSAPP_QR_API_KEY'),
         'session' => 'default',
+        'label' => 'WhatsApp des alertes',
         // Envois espacés (secondes, tirées au hasard) et plafonnés, pour rester discret auprès de WhatsApp
         'spacing' => [4, 12],
         'max_per_hour' => 30,
         // Déconnexion signalée aux administrateurs après ce délai (minutes), une fois
+        'warn_after' => 10,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Messages ordinaires par QR code
+    |--------------------------------------------------------------------------
+    |
+    | Autre numéro WhatsApp, relié par QR code, qui envoie les messages
+    | automatiques aux clients et aux destinataires quand la connexion
+    | officielle (Meta) n'est pas branchée. Conteneur « whatsapp-qr-messages »
+    | (WAHA gratuit : une session par conteneur), même clé que les alertes.
+    | Au-delà du plafond horaire, le message échoue et le SMS de repli prend le relais.
+    |
+    */
+
+    'qr_messages' => [
+        'url' => env('WHATSAPP_QR_MESSAGES_URL', 'http://whatsapp-qr-messages:3000'),
+        'api_key' => env('WHATSAPP_QR_API_KEY'),
+        'session' => 'default',
+        'label' => 'WhatsApp par QR code',
+        'spacing' => [3, 8],
+        'max_per_hour' => (int) env('WHATSAPP_QR_MESSAGES_MAX_PER_HOUR', 120),
         'warn_after' => 10,
     ],
 

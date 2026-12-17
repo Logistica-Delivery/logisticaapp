@@ -6,7 +6,7 @@ import { reactive } from 'vue'
  *   const reason = await promptDialog('Motif (facultatif) :')   // null si la personne annule
  * Une seule fenêtre à la fois, affichée par AppDialog (dans App.vue).
  */
-export const dialogState = reactive({ open: false, kind: 'confirm', title: '', message: '', value: '', okLabel: '', danger: false, multiline: false, resolve: null })
+export const dialogState = reactive({ open: false, kind: 'confirm', title: '', message: '', value: '', okLabel: '', cancelLabel: '', danger: false, multiline: false, resolve: null })
 
 // Actions qui détruisent ou annulent : bouton rouge
 const DANGER = /^(supprimer|retirer|annuler|révoquer|déconnecter|désactiver|suspendre|refuser|effacer|oublier|délier|terminer|arrêter|clôturer|basculer)/i
@@ -26,6 +26,8 @@ function open(kind, message, options) {
       value: options.value ?? '',
       // « Supprimer la zone ? » → bouton « Supprimer »
       okLabel: options.okLabel ?? (kind === 'confirm' ? (text.trim().match(DANGER)?.[1] ?? '').replace(/^./, (c) => c.toUpperCase()) : ''),
+      // Bouton qui refuse (« Annuler » par défaut), ex. « Non, livrer demain »
+      cancelLabel: options.cancelLabel ?? '',
       danger: options.danger ?? DANGER.test(text.trim()),
       multiline: !!options.multiline,
       resolve,

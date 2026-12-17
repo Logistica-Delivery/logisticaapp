@@ -13,7 +13,7 @@
 
     <template v-if="s">
       <!-- État : envois réels ou simulation, pour cette entreprise -->
-      <div :class="['rounded-lg p-4 text-sm', s.mode === 'live' ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900']">
+      <div :class="['rounded-lg p-4 text-sm', ['live', 'qr'].includes(s.mode) ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900']">
         <template v-if="s.mode === 'live'">
           <p class="font-semibold"><Icone nom="livre" taille="petite" class="inline" /> WhatsApp connecté : les messages partent pour de vrai.</p>
           <p>
@@ -21,6 +21,13 @@
             <span v-if="s.account.quality_rating"> · qualité <strong :class="QUALITY[s.account.quality_rating]?.[1]">{{ QUALITY[s.account.quality_rating]?.[0] || s.account.quality_rating }}</strong></span>
             · modèles approuvés : <strong>{{ approvedCount }}/{{ s.templates.length }}</strong>
             · messages reçus : <strong>{{ s.account.webhook_subscribed_at ? 'branchés' : 'non branchés' }}</strong>
+          </p>
+        </template>
+        <template v-else-if="s.mode === 'qr'">
+          <p class="font-semibold"><Icone nom="qr-code" taille="petite" class="inline" /> Messages envoyés par le numéro relié par QR code.</p>
+          <p>
+            La connexion officielle n'est pas branchée : les messages automatiques aux clients et aux destinataires partent
+            du numéro relié par QR code (voir « Connexion par QR code » plus bas). Ce numéro doit rester réservé uniquement à ces envois.
           </p>
         </template>
         <template v-else-if="s.mode === 'forced_simulation'">
@@ -32,6 +39,7 @@
           <p>
             Les messages sont seulement inscrits dans la page <RouterLink to="/admin/messages" class="underline">Messages</RouterLink>.
             Renseignez votre numéro WhatsApp Business ci-dessous : dès que Meta le confirme, les envois deviennent réels.
+            Vous pouvez aussi relier un numéro réservé à ces envois par QR code (plus bas).
           </p>
         </template>
       </div>
@@ -100,6 +108,9 @@
           </form>
         </details>
       </section>
+
+      <!-- Sans connexion officielle : messages ordinaires par un numéro relié par QR code -->
+      <AlertWhatsAppConnect line="messages" @changed="load" />
 
       <!-- Test -->
       <form class="card p-4 space-y-3" @submit.prevent="sendTest">

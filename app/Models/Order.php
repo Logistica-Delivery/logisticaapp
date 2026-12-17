@@ -28,13 +28,20 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class Order extends Model
 {
     /** @use HasFactory<OrderFactory> */
     use BelongsToCompany, HasFactory, SoftDeletes;
 
-    // Alphabet sans caractères ambigus (0/O, 1/I/L) pour les codes de suivi
+    /** Numéro de course : lettre de l'activité, tiret, compteur sur 6 chiffres au moins */
+    public const NUMBER_PATTERN = '[EDM]-\\d{6,}';
+
+    /** Ancien code de suivi (courses d'avant les numéros simples) */
+    public const LEGACY_CODE_PATTERN = 'LV-[A-Z0-9]{4}-[A-Z0-9]{4}';
+
+    // Alphabet sans caractères ambigus (0/O, 1/I/L) pour les clés des liens de suivi
     private const TRACKING_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 
     protected $fillable = [
@@ -70,6 +77,7 @@ class Order extends Model
         'delivery_zone_id',
         'delivery_address',
         'delivery_landmark',
+        'delivery_time',
         'delivery_lat',
         'delivery_lng',
         'delivery_scheduled_date',
@@ -80,6 +88,12 @@ class Order extends Model
         'shipment_type',
         // Plis ou chèques remis ensemble, et envois facturés (le nombre de plis, ou 1 à la course)
         'shipment_quantity',
+        // MAD : chèques, plis et colis remis dans la même course [{type, quantity}]
+        'shipment_contents',
+        // Distribution : courses saisies ensemble (une par type d'envoi)
+        'shipment_group',
+        // Gardée aujourd'hui malgré l'heure limite ou la journée fermée (administrateur, dispatch)
+        'after_cutoff',
         // Pli : ce que c'est (facture, courrier, carte d'invitation…)
         'pli_kind',
         // Valeur déclarée du colis (F CFA) : en cas de perte ou de dommage
@@ -89,6 +103,9 @@ class Order extends Model
         'weight_kg',
         'is_fragile',
         'is_express',
+        // Distribution, MAD : décharge à faire signer au destinataire, photographiée, puis rendue au client
+        'requires_discharge',
+        'discharge_note',
         'merchant_note',
         'delivery_fee',
         'surcharges_total',
@@ -133,6 +150,8 @@ class Order extends Model
             'delivery_delay' => DeliveryDelay::class,
             'billing_amount' => 'integer',
             'shipment_quantity' => 'integer',
+            'shipment_contents' => 'array',
+            'after_cutoff' => 'boolean',
             'declared_value' => 'integer',
             'billing_units' => 'integer',
             'internal_due_at' => 'datetime',
@@ -145,6 +164,8 @@ class Order extends Model
             'weight_kg' => 'float',
             'is_fragile' => 'boolean',
             'is_express' => 'boolean',
+            'requires_discharge' => 'boolean',
+            'discharge_returned_at' => 'datetime',
             'is_shipping' => 'boolean',
             'shipping_fee' => 'integer',
             'return_requested' => 'boolean',
@@ -182,7 +203,8 @@ class Order extends Model
         static::addGlobalScope(new ActivityScope);
         static::addGlobalScope(new PerimeterScope);
         static::creating(function (Order $order) {
-            $order->tracking_code ??= static::generateTrackingCode();
+            $order->tracking_code ??= static::nextNumber($order->activity);
+            $order->tracking_token ??= static::generateTrackingToken();
             $order->delivery_code ??= str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT);
             $order->status ??= OrderStatus::Pending;
         });
@@ -197,24 +219,95 @@ class Order extends Model
                 $order->unassigned_alerted_at = null;
                 $order->unassigned_escalated_at = null;
             }
-            // Ce qu'est le pli : seulement pour un pli
-            if ($order->shipment_type !== ShipmentType::Pli) {
+            // Type ou nombre changé à la main : le détail des envois de la course n'est plus à jour
+            if ($order->exists && $order->isDirty(['shipment_type', 'shipment_quantity']) && ! $order->isDirty('shipment_contents')) {
+                $order->shipment_contents = null;
+            }
+            // Décharge : distribution et MAD seulement ; sa précision n'a de sens qu'avec elle
+            if ($order->activity === Activity::Ecommerce) {
+                $order->requires_discharge = false;
+            }
+            if (! $order->requires_discharge) {
+                $order->discharge_note = null;
+            }
+            // Ce qu'est le pli : seulement pour un pli (ou une course qui en contient)
+            if ($order->shipment_type !== ShipmentType::Pli && ! collect($order->shipment_contents ?? [])->contains('type', ShipmentType::Pli->value)) {
                 $order->pli_kind = null;
             }
         });
     }
 
-    public static function generateTrackingCode(): string
+    /**
+     * Numéro suivant de l'activité (E-000427) : compteur verrouillé, une ligne par activité.
+     * Dans la transaction de la création : une course annulée en cours de route ne laisse pas de trou.
+     */
+    public static function nextNumber(Activity|string|null $activity): string
+    {
+        $activity = $activity instanceof Activity ? $activity : (Activity::tryFrom((string) $activity) ?? Activity::Ecommerce);
+
+        $number = DB::transaction(function () use ($activity) {
+            DB::table('order_number_counters')->insertOrIgnore(['activity' => $activity->value, 'last_number' => 0]);
+            $last = (int) DB::table('order_number_counters')->where('activity', $activity->value)->lockForUpdate()->value('last_number');
+            DB::table('order_number_counters')->where('activity', $activity->value)->update(['last_number' => $last + 1]);
+
+            return $last + 1;
+        });
+
+        return sprintf('%s-%06d', $activity->orderLetter(), $number);
+    }
+
+    /** Clé aléatoire du lien de suivi public : le numéro de course, lui, se devine */
+    public static function generateTrackingToken(): string
     {
         do {
-            $random = '';
-            for ($i = 0; $i < 8; $i++) {
-                $random .= self::TRACKING_ALPHABET[random_int(0, strlen(self::TRACKING_ALPHABET) - 1)];
+            $token = '';
+            for ($i = 0; $i < 12; $i++) {
+                $token .= self::TRACKING_ALPHABET[random_int(0, strlen(self::TRACKING_ALPHABET) - 1)];
             }
-            $code = 'LV-'.substr($random, 0, 4).'-'.substr($random, 4);
-        } while (static::withoutGlobalScopes()->where('tracking_code', $code)->exists());
+        } while (static::withoutGlobalScopes()->where('tracking_token', $token)->exists());
 
-        return $code;
+        return $token;
+    }
+
+    /** Ce qui suit « /suivi/ » dans le lien : la clé, ou l'ancien code (aléatoire lui aussi) */
+    public function trackingKey(): string
+    {
+        return $this->tracking_token ?: $this->tracking_code;
+    }
+
+    public function trackingPath(): string
+    {
+        return '/suivi/'.$this->trackingKey();
+    }
+
+    /**
+     * Course d'un lien de suivi : par sa clé, ou par son ancien code si elle n'a pas de clé.
+     * Un numéro de course seul n'ouvre rien (voir matchesRecipientPhone).
+     *
+     * @param  Builder<Order>  $query
+     */
+    public function scopeTrackingKey(Builder $query, string $key): void
+    {
+        $key = mb_strtoupper(trim($key));
+        $query->where(fn (Builder $q) => $q->where('tracking_token', $key)
+            ->orWhere(fn (Builder $q) => $q->whereNull('tracking_token')->where('tracking_code', $key)));
+    }
+
+    /** Les 4 derniers chiffres donnés sont-ils ceux d'un téléphone du destinataire ? */
+    public function matchesRecipientPhone(?string $lastDigits): bool
+    {
+        $given = preg_replace('/\D/', '', (string) $lastDigits);
+        if (strlen($given) !== 4) {
+            return false;
+        }
+        foreach ([$this->recipient_phone, $this->recipient_phone2] as $phone) {
+            $digits = preg_replace('/\D/', '', (string) $phone);
+            if (strlen($digits) >= 8 && hash_equals(substr($digits, -4), $given)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected function recipientPhone(): Attribute
@@ -345,6 +438,12 @@ class Order extends Model
         return $this->belongsTo(ReturnSlip::class);
     }
 
+    /** Bon de remise des décharges (décharge signée rendue au client) */
+    public function dischargeSlip(): BelongsTo
+    {
+        return $this->belongsTo(DischargeSlip::class);
+    }
+
     /**
      * Livreur qui a le colis en main (pas encore rendu au dépôt, livré ou retourné).
      */
@@ -398,6 +497,26 @@ class Order extends Model
     public function events(): HasMany
     {
         return $this->hasMany(OrderEvent::class);
+    }
+
+    /** Reports et retours signalés par les livreurs, à valider ou déjà décidés */
+    public function proposals(): HasMany
+    {
+        return $this->hasMany(OrderProposal::class);
+    }
+
+    /** Consignes du destinataire signalées par le livreur (événements « information » : heure, repère, tiers…) */
+    public function instructionEvents(): HasMany
+    {
+        return $this->hasMany(OrderEvent::class)->where('type', 'note')
+            ->whereIn('incident_reason_id', IncidentReason::query()->withoutGlobalScopes()->where('effect', 'note')->select('id'))
+            ->orderBy('id');
+    }
+
+    /** Report ou retour du livreur en attente de validation (équipe ou client) */
+    public function pendingProposal(): HasOne
+    {
+        return $this->hasOne(OrderProposal::class)->where('status', OrderProposal::PENDING)->latestOfMany();
     }
 
     public function cashCollection(): HasOne
@@ -632,11 +751,12 @@ class Order extends Model
     public function scopeVisibleTo(Builder $query, User $user): Builder
     {
         if ($user->merchant_id !== null) {
-            // Employé limité à ses départements : les courses qu'ils envoient ou reçoivent
+            // Employé limité à ses départements : les courses qu'ils envoient ou reçoivent, et celles qu'il a créées
+            // (parties du siège, par exemple)
             $departments = app(Departments::class)->scopeFor($user);
 
             return $query->where('merchant_id', $user->merchant_id)
-                ->when($departments !== null, fn ($q) => $q->where(fn ($q) => $q->whereIn('department_id', $departments)->orWhereIn('to_department_id', $departments)));
+                ->when($departments !== null, fn ($q) => $q->where(fn ($q) => $q->whereIn('department_id', $departments)->orWhereIn('to_department_id', $departments)->orWhere('created_by', $user->id)));
         }
 
         if ($user->isCourier()) {

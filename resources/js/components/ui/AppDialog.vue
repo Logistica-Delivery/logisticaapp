@@ -21,7 +21,7 @@
               <input v-else ref="field" v-model="state.value" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-[16px] focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200" @focus="$event.target.select()">
             </template>
             <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button type="button" class="rounded-xl bg-slate-100 px-4 py-3 text-[15px] font-semibold text-slate-700 hover:bg-slate-200 sm:py-2.5" @click="cancel">Annuler</button>
+              <button type="button" class="rounded-xl bg-slate-100 px-4 py-3 text-[15px] font-semibold text-slate-700 hover:bg-slate-200 sm:py-2.5" @click="cancel">{{ state.cancelLabel || 'Annuler' }}</button>
               <button ref="okButton" type="submit" :class="['rounded-xl px-4 py-3 text-[15px] font-bold text-white sm:py-2.5', state.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700']">{{ state.okLabel || (state.kind === 'prompt' ? 'Valider' : 'Confirmer') }}</button>
             </div>
           </form>

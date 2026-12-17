@@ -30,7 +30,9 @@ class UserPolicy
 
     public function update(User $actor, User $user): bool
     {
-        return $actor->belongsToSameCompanyAs($user)
+        // Compte supprimé (archivé) : plus rien ne se modifie, il ne peut pas être réactivé
+        return $user->archived_at === null
+            && $actor->belongsToSameCompanyAs($user)
             && $actor->can(Permission::UsersManage->value);
     }
 

@@ -3,6 +3,7 @@
 namespace App\Http\Resources\V1;
 
 use App\Models\OrderEvent;
+use App\Services\Orders\EditLabels;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -18,6 +19,11 @@ class OrderEventResource extends JsonResource
         // Le client ne voit pas les identifiants internes
         if ($request->user()?->merchant_id !== null) {
             $meta = array_intersect_key($meta, array_flip(['type', 'type_label', 'courier_name', 'changes', 'collected_amount', 'source', 'shipping_fee', 'shipping_carrier', 'shipping_reference', 'channel']));
+        }
+
+        // Modifications en clair : libellés, zones par leur nom, montants en francs
+        if (is_array($meta['changes'] ?? null)) {
+            $meta['changes_text'] = EditLabels::describe($meta['changes']);
         }
 
         return [

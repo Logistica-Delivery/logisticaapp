@@ -8,6 +8,7 @@ use App\Enums\Role;
 use App\Models\Company;
 use App\Models\Order;
 use App\Models\OrderEvent;
+use App\Models\OrderProposal;
 use App\Models\User;
 use App\Notifications\OrderAlert;
 use App\Services\Departments\Departments;
@@ -65,6 +66,10 @@ class OrderNotifier
                 break;
 
             case OrderEventType::Note:
+                // Événement de la liste (« Le client demande un créneau ») : son libellé, puis la précision
+                if ($reason !== null) {
+                    $note = ' '.$reason.($event->note ? ' « '.$event->note.' »' : '');
+                }
                 if ($actorIsMerchant) {
                     $toStaff = ['note', "Note du client sur {$code}", $merchantName.' :'.$note];
                 } else {
@@ -99,7 +104,13 @@ class OrderNotifier
 
             case OrderEventType::StatusChanged:
             case OrderEventType::Incident:
-                [$toMerchant, $toStaff] = $this->forStatus($order, $event, $actorIsMerchant, $reason, $note);
+                // Report ou retour signalé par le livreur, à valider (avant ou après le départ)
+                $proposal = $event->type === OrderEventType::Incident
+                    ? OrderProposal::withoutGlobalScopes()->where('order_event_id', $event->id)->first() : null;
+                [$toMerchant, $toStaff] = $proposal !== null ? [
+                    ['proposal', "À confirmer : {$code}", "Le livreur indique : {$reason}.{$note} {$proposal->summary()} : confirmez-le ou refusez-le dans le suivi du colis."],
+                    ['proposal', "À valider : {$code}", trim("{$reason}{$note}")." · {$proposal->summary()} demandé par le livreur."],
+                ] : $this->forStatus($order, $event, $actorIsMerchant, $reason, $note);
                 break;
 
             default:
@@ -153,6 +164,7 @@ class OrderNotifier
                 ? [['delivered', "Colis {$code} expédié", "Déposé chez {$order->shipping_carrier}. Frais d'expédition : ".Money::format((int) $order->shipping_fee).'.'], null]
                 : [['delivered', "Colis {$code} livré", 'Votre colis a été livré.'
                     .($order->received_by_name ? " Reçu par {$order->received_by_name}".($order->received_by_role ? " ({$order->received_by_role})" : '').'.' : '')], $this->moneyAlert($order, $note)],
+            // Report ou retour signalé par le livreur, à valider : le client confirme ou refuse dans son espace
             OrderStatus::DeliveryFailed => [
                 ['incident', "Échec de livraison {$code}", "La livraison n'a pas pu être effectuée.{$why}{$note}"
                     // Refusé ou tentatives épuisées : le colis repart chez le client
@@ -192,7 +204,8 @@ class OrderNotifier
             ->filter(function (User $user) use ($departments, $order) {
                 $scope = $departments->scopeFor($user);
 
-                return $scope === null || in_array((int) $order->department_id, $scope, true) || in_array((int) $order->to_department_id, $scope, true);
+                return $scope === null || in_array((int) $order->department_id, $scope, true) || in_array((int) $order->to_department_id, $scope, true)
+                    || (int) $order->created_by === $user->id;
             })->values();
     }
 

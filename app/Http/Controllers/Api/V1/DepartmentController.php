@@ -251,10 +251,6 @@ class DepartmentController extends Controller
         if (filled($data['code'] ?? null) && $taken('code', $data['code'])) {
             throw ValidationException::withMessages(['code' => 'Ce code est déjà pris par un autre département.']);
         }
-        // Autre site : l'adresse est nécessaire au livreur
-        if (filled($data['pickup_zone_id'] ?? null) && array_key_exists('pickup_address', $data) && blank($data['pickup_address'])) {
-            throw ValidationException::withMessages(['pickup_address' => 'Indiquez l\'adresse du site : le livreur en a besoin.']);
-        }
         // Sans zone : à l'adresse du client
         if (array_key_exists('pickup_zone_id', $data) && $data['pickup_zone_id'] === null) {
             $data = [...$data, 'pickup_address' => null, 'pickup_landmark' => null, 'pickup_lat' => null, 'pickup_lng' => null];

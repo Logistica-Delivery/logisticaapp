@@ -14,7 +14,7 @@ export const useToastStore = defineStore('toasts', {
     /**
      * Les alertes du même genre (même groupe, sinon même titre) n'en font qu'une, avec un compteur.
      */
-    push(message, type = 'info', { title = null, timeout = 5000, to = null, href = null, group = null } = {}) {
+    push(message, type = 'info', { title = null, timeout = 5000, to = null, href = null, group = null, action = null } = {}) {
       if (timeout && isPhone()) timeout = Math.min(timeout, PHONE_TIMEOUT[type] ?? 6000)
       const key = group || (title ? `${type}:${title}` : null)
       const same = key && this.items.find((t) => t.key === key)
@@ -26,7 +26,8 @@ export const useToastStore = defineStore('toasts', {
         return
       }
       const id = nextId++
-      this.items.unshift({ id, key, message, type, title, to, href, count: 1, timeout })
+      // action : { label, run } — bouton dans l'alerte (« Annuler » après une modification rapide)
+      this.items.unshift({ id, key, message, type, title, to, href, action, count: 1, timeout })
       this.schedule(id, timeout)
     },
     success(message, opts) { this.push(message, 'success', opts) },

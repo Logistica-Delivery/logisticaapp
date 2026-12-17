@@ -29,6 +29,10 @@ class StoreOrderRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         $this->zoneErrors = app(ZoneResolver::class)->resolveInto($this, $this->user()->company_id);
+        // Courrier interne vers le siège : « false » ne doit pas dispenser du téléphone ni de la commune
+        if ($this->has('to_headquarters') && ! filter_var($this->input('to_headquarters'), FILTER_VALIDATE_BOOLEAN)) {
+            $this->merge(['to_headquarters' => null]);
+        }
     }
 
     /**
@@ -63,6 +67,9 @@ class StoreOrderRequest extends FormRequest
             // Départements du client : qui envoie, vers lequel (courrier interne), qui a demandé
             'department_id' => ['nullable', 'integer'],
             'to_department_id' => ['nullable', 'integer'],
+            'to_headquarters' => ['nullable', 'boolean'],
+            // Départ du siège (aucun département), même quand le département est obligatoire ou pour un employé
+            'from_headquarters' => ['nullable', 'boolean'],
             'requested_by' => ['nullable', 'string', 'max:120'],
             // Destination choisie dans l'annuaire (remplit ce qui manque)
             'destination_id' => ['nullable', 'integer'],
@@ -80,16 +87,18 @@ class StoreOrderRequest extends FormRequest
 
             'recipient_name' => ['nullable', 'string', 'max:255'],
             // Courrier interne : le département destinataire donne le téléphone et l'adresse
-            'recipient_phone' => ['required_without_all:to_department_id,destination_id', 'nullable', 'string', new PhoneNumber],
+            'recipient_phone' => ['required_without_all:to_department_id,to_headquarters,destination_id', 'nullable', 'string', new PhoneNumber],
             'recipient_phone2' => ['nullable', 'string', new PhoneNumber],
             // Identifiant de zone, ou son nom (« Cocody », « Yopougon Siporex »)
-            'delivery_zone_id' => ['required_without_all:delivery_zone,to_department_id,destination_id', 'nullable', 'integer', $zone],
+            'delivery_zone_id' => ['required_without_all:delivery_zone,to_department_id,to_headquarters,destination_id', 'nullable', 'integer', $zone],
             'delivery_zone' => ['nullable', 'string', 'max:150'],
             'delivery_address' => ['nullable', 'string', 'max:500'],
             'delivery_landmark' => ['nullable', 'string', 'max:255'],
             'delivery_lat' => ['nullable', 'numeric', 'between:-90,90'],
             'delivery_lng' => ['nullable', 'numeric', 'between:-180,180'],
             'delivery_scheduled_date' => ['nullable', 'date', 'after_or_equal:today'],
+            // Administrateur et dispatch : livrer aujourd'hui malgré l'heure limite ou la journée fermée
+            'deliver_today_anyway' => ['sometimes', 'boolean'],
             'delivery_time_slot' => ['nullable', 'string', 'max:20'],
 
             'description' => ['nullable', 'string', 'max:1000'],
@@ -103,6 +112,11 @@ class StoreOrderRequest extends FormRequest
             'shipment_type' => ['nullable', Rule::enum(ShipmentType::class)],
             // Nombre de plis ou de chèques remis ensemble
             'shipment_quantity' => ['nullable', 'integer', 'min:1', 'max:10000'],
+            // Plusieurs types remis ensemble (chèques, plis, colis) : distribution, une course par type ;
+            // MAD, une seule course
+            'shipment_contents' => ['nullable', 'array', 'max:3'],
+            'shipment_contents.*.type' => ['required', 'distinct', Rule::enum(ShipmentType::class)],
+            'shipment_contents.*.quantity' => ['nullable', 'integer', 'min:1', 'max:10000'],
             // Pli : ce que c'est (facture, courrier, carte d'invitation…)
             'pli_kind' => ['nullable', 'string', 'max:60'],
             // Valeur déclarée du colis (F CFA)
@@ -110,6 +124,9 @@ class StoreOrderRequest extends FormRequest
             'delivery_delay' => ['nullable', Rule::enum(DeliveryDelay::class)],
             'is_fragile' => ['boolean'],
             'is_express' => ['boolean'],
+            // Distribution, MAD : décharge fournie par le client, signée par le destinataire, photographiée et rendue
+            'requires_discharge' => ['boolean'],
+            'discharge_note' => ['nullable', 'string', 'max:255'],
             // API : false quand l'application appelante prévient elle-même l'équipe du client
             'notify_merchant' => ['sometimes', 'boolean'],
             'merchant_note' => ['nullable', 'string', 'max:1000'],
@@ -149,6 +166,9 @@ class StoreOrderRequest extends FormRequest
             'activity' => 'activité',
             'shipment_type' => 'type d\'envoi',
             'shipment_quantity' => 'nombre de plis',
+            'shipment_contents' => 'envois',
+            'shipment_contents.*.type' => 'type d\'envoi',
+            'shipment_contents.*.quantity' => 'nombre',
             'pli_kind' => 'type de pli',
             'declared_value' => 'valeur du colis',
             'department_id' => 'département',

@@ -31,6 +31,8 @@ class StorageContractResource extends JsonResource
             'ends_on' => $this->ends_on?->toDateString(),
             'is_active' => $this->starts_on->lte(today()) && ($this->ends_on === null || $this->ends_on->gte(today())),
             'notes' => $this->notes,
+            // Papiers joints (contrat signé, avenant…) ; client : ceux qui lui sont montrés
+            'documents_count' => $this->whenCounted('documents'),
             'charges' => $this->whenLoaded('charges', fn () => $this->charges->map(fn (StorageCharge $c) => [
                 'id' => $c->id,
                 'period' => $c->period->toDateString(),

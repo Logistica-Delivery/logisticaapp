@@ -171,14 +171,14 @@ class UserManagementTest extends TestCase
         $this->deleteJson("/api/v1/users/{$this->admin->id}")->assertForbidden();
     }
 
-    public function test_deleting_a_user_soft_deletes_it(): void
+    public function test_deleting_a_user_without_history_removes_it(): void
     {
         $courier = User::factory()->for($this->company)->withRole(Role::Courier)->create();
         Sanctum::actingAs($this->admin);
 
-        $this->deleteJson("/api/v1/users/{$courier->id}")->assertNoContent();
+        $this->deleteJson("/api/v1/users/{$courier->id}")->assertOk()->assertJsonPath('data.mode', 'delete');
 
-        $this->assertSoftDeleted($courier);
+        $this->assertDatabaseMissing('users', ['id' => $courier->id]);
     }
 
     public function test_assignable_roles_endpoint(): void

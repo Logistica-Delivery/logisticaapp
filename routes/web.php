@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\ProductPhotoController;
 use App\Http\Controllers\BrandingController;
+use App\Http\Controllers\CourierAppController;
 use App\Http\Controllers\PwaManifestController;
 use Illuminate\Support\Facades\Route;
 
@@ -24,6 +25,10 @@ Route::get('/robots.txt', fn () => response("User-agent: *\nDisallow:".(config('
 // Politique de confidentialité (exigée par Meta pour WhatsApp) et conditions générales
 Route::view('/confidentialite', 'legal.privacy')->name('privacy');
 Route::view('/conditions', 'legal.terms')->name('terms');
+
+// Application Android des livreurs : page de téléchargement (lien envoyé aux livreurs) et fichier APK
+Route::get('/application-livreur', [CourierAppController::class, 'show'])->name('courier-app');
+Route::get('/application-livreur/telecharger', [CourierAppController::class, 'download'])->name('courier-app.download');
 
 // Documentation de l'API publique (spécification : public/docs/openapi.yaml)
 Route::view('/developpeurs/api', 'api-docs')->name('api.docs');

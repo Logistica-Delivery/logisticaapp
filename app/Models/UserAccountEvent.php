@@ -37,6 +37,9 @@ class UserAccountEvent extends Model
 
     public const SEEN_AS = 'seen_as';
 
+    /** Compte supprimé alors qu'il avait un historique : anonymisé et archivé */
+    public const ARCHIVED = 'archived';
+
     protected $fillable = ['company_id', 'user_id', 'actor_id', 'action', 'data'];
 
     protected function casts(): array
@@ -80,6 +83,7 @@ class UserAccountEvent extends Model
             self::INVITATION_USED => 'Lien de connexion ouvert : compte connecté',
             self::LOGGED_OUT => 'Déconnecté de tous ses appareils',
             self::SEEN_AS => '« Voir comme ce compte » utilisé',
+            self::ARCHIVED => 'Compte supprimé : données personnelles effacées, historique conservé',
             default => $this->action,
         };
     }

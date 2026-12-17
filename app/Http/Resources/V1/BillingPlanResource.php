@@ -46,6 +46,8 @@ class BillingPlanResource extends JsonResource
             'options' => $this->when($request->user()?->merchant_id === null, fn () => (object) ($this->options ?? [])),
             'default_options' => $this->when($request->user()?->merchant_id === null, fn () => app(ActivityOptions::class)->company($request->user()->company, $this->activity)),
             'effective_options' => $this->when($request->user()?->merchant_id === null, fn () => app(ActivityOptions::class)->plan($this->resource)),
+            // Papiers joints (contrat signé, avenant…)
+            'documents_count' => $this->whenCounted('documents'),
             'summary' => $this->describe(),
             'couriers' => $this->whenLoaded('couriers', fn () => $this->couriers->map(fn ($c) => [
                 'id' => $c->id,

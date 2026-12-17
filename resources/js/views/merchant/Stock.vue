@@ -11,9 +11,10 @@
       </button>
     </div>
 
-    <p v-for="c in activeContracts" :key="c.id" class="rounded-xl bg-sky-50 text-sky-900 text-sm p-3">
-      <Icone nom="depot" taille="petite" class="inline align-[-0.15em]" /> Stockage {{ c.hub_name ? `à ${c.hub_name}` : 'à l\'entrepôt' }} : {{ c.description }}, facturé chaque mois et déduit de vos paiements.
-    </p>
+    <div v-for="c in activeContracts" :key="c.id" class="rounded-xl bg-sky-50 text-sky-900 text-sm p-3 space-y-2">
+      <p><Icone nom="depot" taille="petite" class="inline align-[-0.15em]" /> Stockage {{ c.hub_name ? `à ${c.hub_name}` : 'à l\'entrepôt' }} : {{ c.description }}, facturé chaque mois et déduit de vos paiements.</p>
+      <ContractPapers v-if="c.documents_count && auth.can('finance.view')" :id="c.id" type="storage" client />
+    </div>
 
     <button
       v-for="p in products"
@@ -123,6 +124,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import http, { apiErrorMessage } from '../../bootstrap/axios'
 import BottomSheet from '../../components/mobile/BottomSheet.vue'
+import ContractPapers from '../../components/contracts/ContractPapers.vue'
 import EmptyState from '../../components/mobile/EmptyState.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useToastStore } from '../../stores/toasts'

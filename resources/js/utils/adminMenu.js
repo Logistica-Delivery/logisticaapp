@@ -28,7 +28,7 @@ export function adminMenuGroups(badges = {}) {
         // Communes, prix au départ, suppléments, grilles négociées, tarifs de la distribution et de la MAD
         { to: '/admin/zones', icon: 'carte', label: 'Zones et tarifs', permission: ['zones.manage', 'pricing.manage', 'rates.manage'] },
         { to: '/admin/automatisation', icon: 'automatisation', label: 'Automatisation', permission: 'settings.manage' },
-        { to: '/admin/activite/planning', icon: 'planning', label: 'Planning des livreurs', permission: 'planning.manage' },
+        { to: '/admin/planning', icon: 'planning', label: 'Planning des livreurs', permission: 'planning.manage' },
         // Routine du matin des livreurs en mise à disposition, et lieu où ils pointent
         { to: '/admin/parcours', icon: 'activite', label: 'Parcours', permission: ['rates.manage', 'orders.dispatch', 'merchants.view'], activities: ['mad'], tags: ['mad'] },
       ],
@@ -70,7 +70,7 @@ export function adminMenuGroups(badges = {}) {
       label: 'Équipe',
       items: [
         { to: '/admin/livreurs', icon: 'livreur', label: 'Livreurs', permission: ['orders.dispatch', 'couriers.manage', 'ratings.manage'] },
-        // Une entrée, deux onglets (utils/pageTabs) : elle mène au premier onglet permis
+        // Une entrée, trois onglets (utils/pageTabs) : elle mène au premier onglet permis
         { icon: 'vehicule', label: 'Véhicules et atelier', routes: FLEET_TABS, badge: (badges.vehicles || 0) + (badges.workshop || 0) },
         { icon: 'utilisateurs', label: 'Utilisateurs et rôles', routes: TEAM_TABS },
       ],

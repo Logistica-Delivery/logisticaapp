@@ -25,7 +25,7 @@ class PublicOrderResource extends JsonResource
             'merchant_reference' => $this->merchant_reference,
             'status' => $this->status->value,
             'status_label' => $this->statusLabel(),
-            'tracking_url' => $this->company->url('/suivi/'.$this->tracking_code),
+            'tracking_url' => $this->company->url($this->trackingPath()),
             // Étiquette à imprimer, sans connexion (lien signé, valable 7 jours)
             'label_url' => app(LabelLinks::class)->url($this->resource),
             'delivery_code' => $this->delivery_code,

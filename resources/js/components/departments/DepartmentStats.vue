@@ -23,7 +23,7 @@
           <tr v-if="data && !data.data.length"><td colspan="8" class="p-6 text-center text-slate-600">Aucun département.</td></tr>
         </tbody>
         <tfoot v-if="data?.data?.length">
-          <tr v-if="data.unassigned_cost" class="text-slate-600"><td class="p-2" colspan="7">Courses sans département</td><td class="p-2 text-right">{{ money(data.unassigned_cost) }}</td></tr>
+          <tr v-if="data.unassigned_cost" class="text-slate-600"><td class="p-2" colspan="7">Courses parties du siège</td><td class="p-2 text-right">{{ money(data.unassigned_cost) }}</td></tr>
           <tr class="border-t font-semibold"><td class="p-2">Total</td><td class="p-2 text-right">{{ sum('courses') }}</td><td class="p-2 text-right">{{ sum('units') }}</td><td /><td class="p-2 text-right">{{ sum('delivered') }}</td><td class="p-2 text-right">{{ sum('failed') }}</td><td /><td class="p-2 text-right">{{ money(sum('cost') + (data.unassigned_cost || 0)) }}</td></tr>
         </tfoot>
       </table>

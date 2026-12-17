@@ -80,7 +80,7 @@
         <h2 class="font-semibold">L'équipe note une course</h2>
         <p class="text-sm text-slate-600">Sur la fiche d'une course (« Notes du livreur »), chaque étoile est expliquée, et un motif est demandé à partir du seuil choisi plus haut.</p>
         <div>
-          <p class="label">Motifs proposés à l'équipe (liste déroulante « Ce qui n'est pas allé »)</p>
+          <p class="label">Motifs proposés à l'équipe (liste déroulante « Commentaire »)</p>
           <div class="grid sm:grid-cols-2 gap-1">
             <label v-for="m in criteria.team_reasons" :key="m.value" class="flex items-center gap-2 text-sm">
               <input v-model="teamReasons" type="checkbox" :value="m.value"> {{ m.label }}

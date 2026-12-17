@@ -95,7 +95,7 @@
         </div>
         <div v-if="current.status === 'done'" class="space-y-1">
           <p class="font-semibold">Clôture · cause : {{ current.cause_label }}</p>
-          <p v-for="(l, i) in current.parts" :key="i">{{ l.quantity }} × {{ l.label }} · {{ money(l.amount) }}{{ l.kind === 'purchase' ? ' (achat sur place)' : '' }}</p>
+          <p v-for="(l, i) in current.parts" :key="i">{{ l.quantity }} × {{ l.label }} · {{ money(l.amount) }}{{ l.kind === 'purchase' ? ' (achat sur place)' : l.kind === 'supply' ? ' (magasin)' : '' }}</p>
           <p v-if="current.garage">Garage {{ current.garage }} · {{ money(current.garage_amount) }}</p>
           <p class="font-semibold">Total {{ money(current.total) }}{{ current.odometer ? ` · compteur ${current.odometer} km` : '' }}</p>
           <p v-if="current.remark">À prévoir : {{ current.remark }}</p>

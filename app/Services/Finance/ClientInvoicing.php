@@ -17,6 +17,7 @@ use App\Models\Merchant;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\Departments\DepartmentSettings;
+use App\Services\Pricing\ClientPricing;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
@@ -240,7 +241,8 @@ class ClientInvoicing
      */
     public function lines(Merchant $merchant, Activity $activity, CarbonImmutable $from, CarbonImmutable $to, ?array $split = null): array
     {
-        $orders = $this->orders($merchant->company_id, $merchant->id, $activity, $from, $to)->get();
+        // Course de plusieurs types d'envoi : une ligne par type (forfait, chèque, kilos…), lue comme une course
+        $orders = $this->entries($this->orders($merchant->company_id, $merchant->id, $activity, $from, $to)->get());
         $plans = BillingPlan::forCompany($merchant->company_id)->where('merchant_id', $merchant->id)->where('activity', $activity->value)
             ->overlapping($from->toDateString(), $to->toDateString())->orderBy('starts_on')->orderBy('id')->get();
         $month = $from->locale('fr')->translatedFormat('F Y');
@@ -318,6 +320,17 @@ class ClientInvoicing
         }
 
         return $lines;
+    }
+
+    /**
+     * Lignes de facturation des courses : une par type d'envoi pour une course qui en contient plusieurs.
+     *
+     * @param  Collection<int, Order>  $orders
+     * @return Collection<int, Order>
+     */
+    public function entries(Collection $orders): Collection
+    {
+        return new Collection($orders->flatMap(fn (Order $o) => ClientPricing::entries($o))->values()->all());
     }
 
     /**

@@ -98,7 +98,7 @@ class PublicApiTest extends TestCase
             ->assertJsonPath('data.status', 'pending')
             ->assertJsonPath('data.amounts.cod_amount', 11500)
             ->assertJsonPath('data.delivery.zone_name', 'Yopougon');
-        $this->assertStringEndsWith('/suivi/'.$first->json('data.tracking_code'), $first->json('data.tracking_url'));
+        $this->assertStringEndsWith(Order::first()->trackingPath(), $first->json('data.tracking_url'));
         $this->assertSame('api', Order::first()->source);
 
         // Relance réseau : même réponse, pas de doublon

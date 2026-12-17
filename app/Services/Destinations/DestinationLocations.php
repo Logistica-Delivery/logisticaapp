@@ -62,6 +62,30 @@ class DestinationLocations
         });
     }
 
+    /** Position retirée : les prochaines courses n'en ont plus, le prochain livreur sur place la relèvera */
+    public function clear(Destination $destination): void
+    {
+        $destination->update(['lat' => null, 'lng' => null, 'location_accuracy' => null, 'location_source' => null,
+            'located_at' => null, 'located_by' => null, 'location_conflict' => false]);
+    }
+
+    /**
+     * Position relevée retirée de l'historique. Si c'était le dernier écart à trancher, il n'y a plus d'écart.
+     */
+    public function forget(Destination $destination, DestinationLocation $location): void
+    {
+        DB::transaction(function () use ($destination, $location) {
+            $location->delete();
+            // Écarts encore ouverts : relevés après la dernière position retenue
+            $lastKept = DestinationLocation::where('destination_id', $destination->id)->where('outcome', 'replaced')->max('id');
+            $open = DestinationLocation::where('destination_id', $destination->id)->where('outcome', 'conflict')
+                ->when($lastKept, fn ($q) => $q->where('id', '>', $lastKept))->exists();
+            if ($destination->location_conflict && ! $open) {
+                $destination->update(['location_conflict' => false]);
+            }
+        });
+    }
+
     /**
      * Position relevée sur une course : la destination de l'annuaire, sinon le destinataire du carnet du client
      * (e-commerce) ; la course elle-même aussi.

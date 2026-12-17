@@ -13,9 +13,12 @@ use App\Services\Orders\OrderService;
 use App\Services\Ratings\RatingSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\ValidationException;
 
 /**
- * Suivi public d'un colis par son code (sans authentification).
+ * Suivi public d'un colis (sans authentification) : par la clé de son lien, ou par son numéro
+ * avec les 4 derniers chiffres du téléphone du destinataire (un numéro de course se devine).
  * N'expose ni adresse, ni téléphone, ni montant, ni position.
  * Le destinataire peut y envoyer sa position GPS pour guider le livreur.
  */
@@ -27,9 +30,9 @@ class TrackingController extends Controller
         OrderStatus::Cancelled,
     ];
 
-    public function __invoke(string $code): JsonResponse
+    public function __invoke(Request $request, string $code): JsonResponse
     {
-        $order = $this->find($code);
+        $order = $this->find($code, $request);
 
         $timeline = $order->events()
             ->where('type', '!=', OrderEventType::Edited)
@@ -49,6 +52,8 @@ class TrackingController extends Controller
 
         return response()->json(['data' => [
             'tracking_code' => $order->tracking_code,
+            // Clé du lien : la page s'en sert pour la suite (position, note)
+            'tracking_key' => $order->trackingKey(),
             'status' => $order->status->value,
             'status_label' => $order->statusLabel(),
             'shipping_carrier' => $order->status === OrderStatus::Delivered ? $order->shipping_carrier : null,
@@ -81,15 +86,40 @@ class TrackingController extends Controller
         return response()->json(['data' => ['location_shared' => true]]);
     }
 
-    private function find(string $code): Order
+    /**
+     * Course du lien (clé, ou ancien code). Avec un numéro de course, il faut aussi les 4 derniers
+     * chiffres du téléphone du destinataire : 5 essais ratés par numéro, puis une heure d'attente.
+     */
+    private function find(string $code, ?Request $request = null): Order
     {
-        $order = Order::withoutGlobalScopes()
+        $code = mb_strtoupper(trim($code));
+        $query = Order::withoutGlobalScopes()
             ->whereNull('deleted_at')
-            ->where('tracking_code', mb_strtoupper(trim($code)))
-            ->with(['merchant' => fn ($q) => $q->withoutGlobalScopes(), 'deliveryZone' => fn ($q) => $q->withoutGlobalScopes(), 'deliveryCourier.user'])
-            ->first();
+            ->with(['merchant' => fn ($q) => $q->withoutGlobalScopes(), 'deliveryZone' => fn ($q) => $q->withoutGlobalScopes(), 'deliveryCourier.user']);
 
-        abort_if($order === null, 404);
+        $order = (clone $query)->trackingKey($code)->first();
+        if ($order !== null) {
+            return $order;
+        }
+
+        abort_if($request === null || ! preg_match('/^'.Order::NUMBER_PATTERN.'$/', $code), 404);
+
+        $phone = $request->query('phone');
+        if (! is_string($phone) || trim($phone) === '') {
+            throw ValidationException::withMessages(['phone' => 'Indiquez les 4 derniers chiffres du téléphone du destinataire.']);
+        }
+
+        $limiter = 'tracking-number:'.$code;
+        if (RateLimiter::tooManyAttempts($limiter, 5)) {
+            throw ValidationException::withMessages(['phone' => 'Trop d\'essais pour ce numéro. Réessayez dans une heure, ou ouvrez le lien reçu par message.']);
+        }
+
+        $order = $query->where('tracking_code', $code)->first();
+        // Même réponse que le numéro existe ou non : on ne révèle pas les numéros attribués
+        if ($order === null || ! $order->matchesRecipientPhone($phone)) {
+            RateLimiter::hit($limiter, 3600);
+            throw ValidationException::withMessages(['phone' => 'Ce numéro de course et ces chiffres ne correspondent pas.']);
+        }
 
         return $order;
     }

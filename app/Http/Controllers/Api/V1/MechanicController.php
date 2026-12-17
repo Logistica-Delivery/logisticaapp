@@ -5,8 +5,11 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\V1\RepairResource;
 use App\Models\Repair;
+use App\Models\SupplyItem;
+use App\Models\SupplyLevel;
 use App\Models\Vehicle;
 use App\Models\VehicleLog;
+use App\Services\Supplies\SupplyRoom;
 use App\Services\Vehicles\Fleet;
 use App\Services\Workshop\RepairDispatcher;
 use App\Services\Workshop\WorkshopSettings;
@@ -53,6 +56,23 @@ class MechanicController extends Controller
             'current' => RepairResource::collection($current),
             'done' => RepairResource::collection($done),
         ]]);
+    }
+
+    /** Sa dotation : les pièces et consommables que le magasin lui a remis */
+    public function supplies(Request $request, SupplyRoom $room): JsonResponse
+    {
+        $levels = SupplyLevel::where('supply_location_id', $room->holder($request->user())->id)->where('quantity', '>', 0)->with('item')->get()
+            ->filter(fn (SupplyLevel $l) => $l->item !== null);
+
+        return response()->json(['data' => $levels->map(fn (SupplyLevel $l) => [
+            'item_id' => $l->supply_item_id,
+            'name' => $l->item->name,
+            'reference' => $l->item->reference,
+            'category_label' => SupplyItem::CATEGORIES[$l->item->category] ?? $l->item->category,
+            'unit' => $l->item->unit,
+            'quantity' => $l->quantity,
+            'unit_cost' => $l->item->unit_cost,
+        ])->sortBy('name')->values()]);
     }
 
     /** Listes du diagnostic et de la clôture */

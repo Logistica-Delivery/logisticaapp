@@ -27,11 +27,11 @@ class AutoAssignChecks
 
         if ($company->automationPaused()) {
             $items[] = $this->item('paused', 'Assignation automatique suspendue',
-                'Depuis le '.$company->automation_paused_at->format('d/m/Y à H:i').', plus aucune course n\'est assignée automatiquement.', 'Reprendre', '/admin/activite/planning');
+                'Depuis le '.$company->automation_paused_at->format('d/m/Y à H:i').', plus aucune course n\'est assignée automatiquement.', 'Reprendre', '/admin/planning');
         }
         if (! $rules()->exists()) {
             $items[] = $this->item('planning', 'Aucune règle au planning',
-                'Le planning dit quel livreur ramasse et livre où : sans lui, aucune course ne peut être assignée automatiquement.', 'Remplir le planning', '/admin/activite/planning');
+                'Le planning dit quel livreur ramasse et livre où : sans lui, aucune course ne peut être assignée automatiquement.', 'Remplir le planning', '/admin/planning');
         }
         if ($pickup === 'off') {
             $items[] = $this->item('auto_pickup', 'Assignation automatique des ramassages désactivée',

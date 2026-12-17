@@ -18,11 +18,11 @@ class MerchantMessagesController extends Controller
 {
     /** Exemple du message, par étape */
     private const EXAMPLES = [
-        'order.received' => '✅ Course LV-7K2M reçue et validée. Livraison aujourd\'hui pour Awa K. (Yopougon).',
-        'order.confirmed' => 'Course LV-7K2M validée. Le livreur passe bientôt.',
-        'order.picked_up' => 'Colis LV-7K2M récupéré par notre livreur.',
-        'order.delivered' => 'Colis LV-7K2M livré, 15 000 F encaissés.',
-        'order.incident' => 'Livraison LV-7K2M : client injoignable, nouvelle date…',
+        'order.received' => '✅ Course E-000427 reçue et validée. Livraison aujourd\'hui pour Awa K. (Yopougon).',
+        'order.confirmed' => 'Course E-000427 validée. Le livreur passe bientôt.',
+        'order.picked_up' => 'Colis E-000427 récupéré par notre livreur.',
+        'order.delivered' => 'Colis E-000427 livré, 15 000 F encaissés.',
+        'order.incident' => 'Livraison E-000427 : client injoignable, nouvelle date…',
         'payout.paid' => 'Reversement de 120 000 F envoyé.',
         'order.returned' => 'Bon de retour : 3 colis vous sont rapportés.',
     ];

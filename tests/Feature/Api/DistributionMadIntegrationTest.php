@@ -133,7 +133,7 @@ class DistributionMadIntegrationTest extends TestCase
         $this->getJson("/api/v1/orders/{$order->id}")->assertOk()
             ->assertJsonPath('data.billed_monthly', true)
             // Accusé de réception sur l'étiquette par défaut : sa photo est demandée
-            ->assertJsonPath('data.proof', ['proof_name' => true, 'proof_signature' => false, 'proof_photo' => true, 'receipt_label' => true]);
+            ->assertJsonPath('data.proof', ['proof_name' => true, 'proof_signature' => false, 'proof_photo' => true, 'receipt_label' => true, 'discharge' => false]);
 
         // Par défaut : le nom de la personne qui reçoit
         $this->postJson("/api/v1/orders/{$order->id}/status", ['status' => 'delivered'])->assertUnprocessable()->assertJsonValidationErrors('received_by_name');

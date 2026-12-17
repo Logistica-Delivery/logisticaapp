@@ -125,6 +125,10 @@ class MechanicRepairController extends Controller
             'parts.*.label' => ['nullable', 'string', 'max:120'],
             'parts.*.quantity' => ['nullable', 'integer', 'min:1', 'max:1000'],
             'parts.*.unit_price' => ['nullable', 'integer', 'min:0', 'max:10000000'],
+            // Pièces prises dans sa dotation (magasin)
+            'supplies' => ['nullable', 'array', 'max:40'],
+            'supplies.*.item_id' => ['required', 'integer'],
+            'supplies.*.quantity' => ['required', 'integer', 'min:1', 'max:1000'],
             'purchases' => ['nullable', 'array'],
             'purchases.*' => ['nullable', 'integer', 'min:0', 'max:10000000'],
             'receipts' => ['nullable', 'array'],
@@ -137,7 +141,7 @@ class MechanicRepairController extends Controller
             'remark' => ['nullable', 'string', 'max:2000'],
             'courier_can_resume' => ['sometimes', 'boolean'],
             'at' => ['nullable', 'string', 'max:40'],
-        ], [], ['cause' => 'cause', 'odometer' => 'compteur', 'parts.*.label' => 'pièce', 'parts.*.unit_price' => 'prix', 'purchases.*' => 'prix payé']);
+        ], [], ['cause' => 'cause', 'odometer' => 'compteur', 'parts.*.label' => 'pièce', 'parts.*.unit_price' => 'prix', 'purchases.*' => 'prix payé', 'supplies.*.quantity' => 'quantité']);
 
         return $this->present($this->repairs->close($request->user(), $repair, $data, $request->file('receipts', [])));
     }

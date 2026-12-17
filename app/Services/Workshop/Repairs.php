@@ -8,12 +8,14 @@ use App\Models\FieldEvent;
 use App\Models\Repair;
 use App\Models\RepairFile;
 use App\Models\RepairPurchase;
+use App\Models\SupplyItem;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleLog;
 use App\Notifications\RepairAlert;
 use App\Services\FieldEvents\FieldEventAlerts;
 use App\Services\FieldEvents\FieldEvents;
+use App\Services\Supplies\SupplyRoom;
 use App\Services\Vehicles\Fleet;
 use App\Services\Vehicles\VehicleLogs;
 use App\Support\Money;
@@ -36,6 +38,7 @@ class Repairs
         private readonly FieldEventAlerts $fieldAlerts,
         private readonly VehicleLogs $logs,
         private readonly Fleet $fleet,
+        private readonly SupplyRoom $supplies,
     ) {}
 
     /** « Je pars » : le livreur voit que le mécanicien arrive */
@@ -187,7 +190,8 @@ class Repairs
     /**
      * Clôture de l'intervention.
      *
-     * @param  array<string, mixed>  $data  parts (label, quantity, unit_price), purchases (id => paid_amount),
+     * @param  array<string, mixed>  $data  parts (label, quantity, unit_price), supplies (item_id, quantity : pièces
+     *                                      de sa dotation, comptées au prix moyen du magasin), purchases (id => paid_amount),
      *                                      cause, decision, odometer, garage, garage_amount, remark, courier_can_resume, at
      * @param  array<int, UploadedFile>  $receipts  facture de chaque achat sur place (par identifiant)
      */
@@ -213,6 +217,25 @@ class Repairs
             $lines[] = ['kind' => 'part', 'label' => $label, 'quantity' => $quantity, 'unit_price' => $unit, 'amount' => $quantity * $unit];
         }
 
+        // Pièces de sa dotation : sorties du magasin à la clôture, comptées au prix moyen
+        $used = [];
+        foreach ($data['supplies'] ?? [] as $line) {
+            $used[(int) $line['item_id']] = ($used[(int) $line['item_id']] ?? 0) + max(1, (int) $line['quantity']);
+        }
+        $items = SupplyItem::forCompany($repair->company_id)->whereIn('id', array_keys($used))->get()->keyBy('id');
+        foreach ($used as $itemId => $quantity) {
+            $item = $items[$itemId] ?? null;
+            if ($item === null) {
+                throw new BusinessRuleException('Cette pièce n\'est pas dans votre dotation.', 'supplies');
+            }
+            $held = $this->supplies->heldBy($item, $user);
+            if ($held < $quantity) {
+                throw new BusinessRuleException("{$item->name} : vous n'en avez que {$held} dans votre dotation.", 'supplies');
+            }
+            $lines[] = ['kind' => 'supply', 'supply_item_id' => $item->id, 'label' => $item->name, 'quantity' => $quantity,
+                'unit_price' => $item->unit_cost, 'amount' => $quantity * $item->unit_cost];
+        }
+
         $purchases = $repair->purchases()->get();
         if ($purchases->contains('status', RepairPurchase::PENDING)) {
             throw new BusinessRuleException('Une demande d\'achat attend encore la réponse de l\'administrateur.', 'purchases');
@@ -233,7 +256,10 @@ class Repairs
         $finished = RepairClock::at($data['at'] ?? null);
         $canResume = (bool) ($data['courier_can_resume'] ?? false) && $decision === 'fixed';
 
-        DB::transaction(function () use ($repair, $data, $lines, $paid, $purchases, $receipts, $decision, $finished, $canResume) {
+        DB::transaction(function () use ($user, $repair, $data, $lines, $paid, $purchases, $receipts, $decision, $finished, $canResume, $used, $items) {
+            foreach ($used as $itemId => $quantity) {
+                $this->supplies->consume($user, $items[$itemId], $user, $quantity, $repair);
+            }
             foreach ($purchases->where('status', RepairPurchase::APPROVED) as $purchase) {
                 if (! isset($paid[$purchase->id]) || $paid[$purchase->id] === '') {
                     continue;

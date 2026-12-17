@@ -10,8 +10,10 @@ use App\Models\Courier;
 use App\Models\Merchant;
 use App\Models\Order;
 use App\Models\ReturnHandover;
+use App\Models\ReturnSlip;
 use App\Models\User;
 use App\Models\WhatsAppAccount;
+use App\Notifications\ReturnHandoverStarted;
 use App\Notifications\ReturnHandoverToReview;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
@@ -32,7 +34,7 @@ class ReturnHandovers
     public function __construct(private readonly OrderWorkflow $workflow) {}
 
     /**
-     * Colis que ce livreur rapporte à ce client (hors bons de retour, remis avec leur propre écran).
+     * Colis que ce livreur rapporte à ce client, sur un bon de retour ou non : tous se remettent en une fois.
      *
      * @return Collection<int, Order>
      */
@@ -41,7 +43,6 @@ class ReturnHandovers
         return Order::query()
             ->where('company_id', $courier->company_id)
             ->where('merchant_id', $merchantId)
-            ->whereNull('return_slip_id')
             ->whereIn('status', OrderStatus::values([OrderStatus::ReturnAssigned, OrderStatus::Returning]))
             ->whereHas('assignments', fn ($q) => $q->active()->where('type', AssignmentType::Return->value)->where('courier_id', $courier->id))
             ->orderBy('id')
@@ -73,10 +74,20 @@ class ReturnHandovers
             ]);
 
             $handover->order_ids = $orders->modelKeys();
-            if (! $handover->exists || $handover->isExpired()) {
+            $new = ! $handover->exists;
+            if ($new || $handover->isExpired()) {
                 $this->renewReference($handover);
             }
             $handover->save();
+
+            // Le client est prévenu sur son téléphone : il confirme dans son application (seul moyen quand le
+            // WhatsApp de l'agence n'est pas relié). Une seule notification par remise.
+            if ($new) {
+                $users = $merchant->users()->where('status', 'active')->get();
+                if ($users->isNotEmpty()) {
+                    Notification::send($users, new ReturnHandoverStarted($handover, $courier->user?->name ?: 'Le livreur', $orders->count()));
+                }
+            }
 
             return $handover;
         });
@@ -174,7 +185,7 @@ class ReturnHandovers
                 throw new BusinessRuleException('Cette remise n\'est plus en attente.', 'status');
             }
 
-            $this->markReturned($handover, $actor, "Remis à {$receivedBy} sans confirmation du client (".ReturnHandover::FALLBACK_REASONS[$reason].')', $lat, $lng);
+            $this->markReturned($handover, $actor, "Remis à {$receivedBy} sans confirmation du client (".ReturnHandover::FALLBACK_REASONS[$reason].')', $lat, $lng, $receivedBy);
 
             $dir = "return-handovers/{$handover->id}";
             $handover->forceFill([
@@ -252,19 +263,29 @@ class ReturnHandovers
     /** Lien WhatsApp du QR code : numéro de l'entreprise, message déjà écrit (null sans numéro WhatsApp relié) */
     public function whatsappLink(ReturnHandover $handover): ?string
     {
-        $account = WhatsAppAccount::forCompanyId($handover->company_id);
-        $digits = preg_replace('/\D/', '', (string) $account?->display_phone);
+        $digits = $this->whatsappDigits($handover->company_id);
 
-        if ($account === null || $account->status !== 'connected' || $digits === '') {
-            return null;
-        }
-
-        return "https://wa.me/{$digits}?text=".rawurlencode($handover->message());
+        return $digits === null ? null : "https://wa.me/{$digits}?text=".rawurlencode($handover->message());
     }
 
-    private function markReturned(ReturnHandover $handover, User $actor, string $note, ?float $lat = null, ?float $lng = null): void
+    /** Le WhatsApp de l'agence est-il relié ? Sinon ni QR code ni mot « retour » : application ou remise de secours */
+    public function whatsappConnected(int $companyId): bool
     {
-        foreach ($handover->orders() as $order) {
+        return $this->whatsappDigits($companyId) !== null;
+    }
+
+    private function whatsappDigits(int $companyId): ?string
+    {
+        $account = WhatsAppAccount::forCompanyId($companyId);
+        $digits = preg_replace('/\D/', '', (string) $account?->display_phone);
+
+        return $account === null || $account->status !== 'connected' || $digits === '' ? null : $digits;
+    }
+
+    private function markReturned(ReturnHandover $handover, User $actor, string $note, ?float $lat = null, ?float $lng = null, ?string $receivedBy = null): void
+    {
+        $orders = $handover->orders();
+        foreach ($orders as $order) {
             if (! in_array($order->status, [OrderStatus::ReturnAssigned, OrderStatus::Returning], true)) {
                 continue;
             }
@@ -273,6 +294,32 @@ class ReturnHandovers
                 $order = $this->workflow->transition($actor, $order, OrderStatus::Returning, $context);
             }
             $this->workflow->transition($actor, $order, OrderStatus::Returned, $context);
+        }
+
+        $this->closeSlips($handover, $orders->pluck('return_slip_id')->filter()->unique()->all(), $receivedBy, $lat, $lng);
+    }
+
+    /**
+     * Bons de retour dont tous les colis sont rendus par cette remise : « Remis au client ». Un colis du bon encore
+     * en route laisse le bon ouvert.
+     *
+     * @param  list<int>  $slipIds
+     */
+    private function closeSlips(ReturnHandover $handover, array $slipIds, ?string $receivedBy, ?float $lat, ?float $lng): void
+    {
+        foreach (ReturnSlip::query()->whereIn('id', $slipIds)->where('status', ReturnSlip::OPEN)->lockForUpdate()->get() as $slip) {
+            $pending = $slip->orders()->whereIn('status', OrderStatus::values([OrderStatus::ReturnAssigned, OrderStatus::Returning]))->exists();
+            if ($pending) {
+                continue;
+            }
+            $slip->forceFill([
+                'status' => ReturnSlip::HANDED,
+                'handed_at' => now(),
+                // Remise de secours : la personne qui a reçu ; sinon le client, qui a confirmé lui-même
+                'received_by_name' => $receivedBy ?? (($handover->merchant?->business_name ?: 'Le client')." (remise {$handover->reference} confirmée)"),
+                'lat' => $lat,
+                'lng' => $lng,
+            ])->save();
         }
     }
 

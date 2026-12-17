@@ -33,7 +33,8 @@ const sendMenu = computed(() => [
   ...(has('distribution') ? [{ to: '/marchand/courses/nouvelle?activite=distribution', color: 'pli', label: 'Des plis ou des chèques', text: 'Avec accusé de réception', ...tag('distribution') }] : []),
   ...(has('mad') ? [{ to: '/marchand/courses/nouvelle?activite=mad', color: 'mad', label: 'Un livreur à disposition', text: 'À la journée ou à l\'heure', ...tag('mad') }] : []),
   { to: '/marchand/courses/import', color: 'excel', label: 'Plusieurs courses d\'un coup', text: 'Depuis un fichier Excel' },
-  { to: '/marchand/courses/nouvelle?coller=1', color: 'coller', label: 'Coller un message WhatsApp', text: 'L\'adresse et le téléphone sont repris' },
+  // Message WhatsApp collé : e-commerce seulement
+  ...(has('ecommerce') ? [{ to: '/marchand/courses/nouvelle?activite=ecommerce&coller=1', color: 'coller', label: 'Coller un message WhatsApp', text: 'L\'adresse et le téléphone sont repris' }] : []),
 ])
 
 // Argent (reversements e-commerce) ; sans e-commerce, les factures du mois

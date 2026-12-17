@@ -143,7 +143,7 @@ class Departments
     {
         $departments = $activity === Activity::Ecommerce ? collect() : $this->of($merchant);
         if ($departments->isEmpty()) {
-            unset($data['department_id'], $data['to_department_id']);
+            unset($data['department_id'], $data['to_department_id'], $data['to_headquarters']);
 
             return $data;
         }
@@ -151,8 +151,10 @@ class Departments
         $scope = $this->scopeFor($actor);
         $allowed = $scope === null ? $departments : $departments->whereIn('id', $scope)->values();
 
-        $id = $data['department_id'] ?? null;
-        if (($id === null || $id === '') && $allowed->count() === 1 && ($settings['required'] || $scope !== null)) {
+        // Départ : le siège (from_headquarters, possible pour tous, employés compris) ou un département
+        $fromHeadquarters = filter_var($data['from_headquarters'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $id = $fromHeadquarters ? null : ($data['department_id'] ?? null);
+        if (! $fromHeadquarters && ($id === null || $id === '') && $allowed->count() === 1 && ($settings['required'] || $scope !== null)) {
             $id = $allowed->first()->id;
         }
         $department = $id !== null && $id !== '' ? $allowed->firstWhere('id', (int) $id) : null;
@@ -161,8 +163,8 @@ class Departments
                 ? 'Vous ne pouvez commander que pour votre département.'
                 : 'Ce département n\'existe pas ou n\'est plus actif.', 'department_id');
         }
-        if ($department === null && ($settings['required'] || $scope !== null)) {
-            throw new BusinessRuleException('Choisissez le département qui envoie la course.', 'department_id');
+        if ($department === null && ! $fromHeadquarters && ($settings['required'] || $scope !== null)) {
+            throw new BusinessRuleException('Choisissez le départ de la course : le siège ou un département.', 'department_id');
         }
         $data['department_id'] = $department?->id;
 
@@ -184,12 +186,14 @@ class Departments
             $data['pickup_phone'] ??= $department->phone;
         }
 
-        // Courrier interne : vers un autre département du client
+        // Courrier interne (toujours proposé : le siège, un département ou une autre personne) : vers un autre
+        // département du client, ou vers le siège
         $to = $data['to_department_id'] ?? null;
+        $toHeadquarters = ($to === null || $to === '') && filter_var($data['to_headquarters'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($toHeadquarters && $department === null) {
+            throw new BusinessRuleException('Pour aller au siège, choisissez le département d\'où part la course.', 'department_id');
+        }
         if ($to !== null && $to !== '') {
-            if (! $settings['internal_mail']) {
-                throw new BusinessRuleException('Le courrier interne n\'est pas ouvert pour ce client.', 'to_department_id');
-            }
             $target = $departments->firstWhere('id', (int) $to)
                 ?? throw new BusinessRuleException('Ce département destinataire n\'existe pas ou n\'est plus actif.', 'to_department_id');
             if ($department && $target->id === $department->id) {
@@ -211,8 +215,28 @@ class Departments
         } else {
             $data['to_department_id'] = null;
         }
+        $data['to_headquarters'] = $toHeadquarters;
+        if ($toHeadquarters) {
+            $this->toHeadquarters($merchant, $data);
+        }
 
         return $data;
+    }
+
+    /**
+     * Courrier interne vers le siège du client : son adresse et son contact deviennent ceux de la livraison.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function toHeadquarters(Merchant $merchant, array &$data): void
+    {
+        $data['recipient_name'] = filled($data['recipient_name'] ?? null) ? $data['recipient_name'] : ($merchant->contact_name ? "{$merchant->contact_name} ({$merchant->business_name})" : $merchant->business_name);
+        $data['recipient_phone'] = filled($data['recipient_phone'] ?? null) ? $data['recipient_phone'] : $merchant->phone;
+        $data['delivery_zone_id'] ??= $merchant->pickup_zone_id;
+        $data['delivery_address'] = filled($data['delivery_address'] ?? null) ? $data['delivery_address'] : $merchant->pickup_address;
+        $data['delivery_landmark'] = filled($data['delivery_landmark'] ?? null) ? $data['delivery_landmark'] : $merchant->pickup_landmark;
+        $data['delivery_lat'] ??= $merchant->pickup_lat;
+        $data['delivery_lng'] ??= $merchant->pickup_lng;
     }
 
     /**

@@ -84,11 +84,13 @@ class DepartmentTest extends TestCase
         $this->assertFalse($finance->fresh()->is_main);
         $this->putJson("/api/v1/departments/{$marketing->id}", ['is_main' => false])->assertUnprocessable();
 
-        // Nom et code uniques chez le client ; adresse obligatoire pour un autre site
+        // Nom et code uniques chez le client ; pour un autre site, la commune suffit (adresse facultative)
         $this->postJson("/api/v1/merchants/{$this->merchant->id}/departments", ['name' => ' finance '])->assertUnprocessable()->assertJsonValidationErrors('name');
         $this->postJson("/api/v1/merchants/{$this->merchant->id}/departments", ['name' => 'Ressources humaines', 'code' => 'mkt'])->assertUnprocessable()->assertJsonValidationErrors('code');
         $this->putJson("/api/v1/departments/{$marketing->id}", ['name' => 'Marketing', 'code' => 'MKT'])->assertOk();
-        $this->postJson("/api/v1/merchants/{$this->merchant->id}/departments", ['name' => 'Agence', 'pickup_zone_id' => $this->plateau->id, 'pickup_address' => ''])->assertUnprocessable()->assertJsonValidationErrors('pickup_address');
+        $agency = $this->postJson("/api/v1/merchants/{$this->merchant->id}/departments", ['name' => 'Agence', 'pickup_zone_id' => $this->plateau->id, 'pickup_address' => ''])->assertCreated()
+            ->assertJsonPath('data.pickup_zone_id', $this->plateau->id)->assertJsonPath('data.pickup_address', null)->json('data.id');
+        Department::findOrFail($agency)->delete();
 
         $list = $this->getJson("/api/v1/merchants/{$this->merchant->id}/departments")->assertOk();
         $this->assertSame(['Marketing', 'Finance'], array_column($list->json('data'), 'name'));
@@ -154,6 +156,34 @@ class DepartmentTest extends TestCase
         $this->order($this->merchantUser)->assertCreated()->assertJsonPath('data.department', null);
     }
 
+    public function test_a_single_department_can_send_to_the_headquarters(): void
+    {
+        $this->merchant->update(['pickup_zone_id' => $this->cocody->id, 'pickup_address' => 'Rue des Jardins', 'phone' => '0101010101']);
+        $agency = $this->department(['name' => 'Agence Plateau', 'pickup_zone_id' => $this->plateau->id, 'pickup_address' => 'Rue du Commerce']);
+
+        // Courrier interne vers le siège : adresse et téléphone du client, rien à saisir
+        $id = $this->order($this->merchantUser, ['department_id' => $agency->id, 'to_headquarters' => true, 'recipient_phone' => null, 'delivery_zone_id' => null, 'recipient_name' => null, 'delivery_address' => null])
+            ->assertCreated()->assertJsonPath('data.to_department', null)->json('data.id');
+        $order = Order::findOrFail($id);
+        $this->assertSame([$this->plateau->id, $this->cocody->id, 'Rue des Jardins', $this->merchant->fresh()->phone, null], [$order->pickup_zone_id, $order->delivery_zone_id, $order->delivery_address, $order->recipient_phone, $order->recipient_id]);
+
+        // Sans département qui envoie : refusé ; « false » ne dispense pas du téléphone
+        Sanctum::actingAs($this->admin);
+        $this->putJson("/api/v1/merchants/{$this->merchant->id}/department-settings", ['department_settings' => ['required' => false]])->assertOk();
+        $this->order($this->merchantUser, ['to_headquarters' => true, 'recipient_phone' => null, 'delivery_zone_id' => null])->assertUnprocessable()->assertJsonValidationErrors('department_id');
+        $this->order($this->merchantUser, ['to_headquarters' => false, 'recipient_phone' => null])->assertUnprocessable()->assertJsonValidationErrors('recipient_phone');
+        // Département facultatif et un seul : la course peut partir du siège, sans département
+        $this->order($this->merchantUser)->assertCreated()->assertJsonPath('data.department', null);
+
+        // Le siège et un département sont toujours proposés comme destination, même avec l'ancien réglage
+        // « courrier interne » désactivé
+        Sanctum::actingAs($this->admin);
+        $this->putJson("/api/v1/merchants/{$this->merchant->id}/department-settings", ['department_settings' => ['internal_mail' => false, 'required' => false]])->assertOk();
+        $this->order($this->merchantUser, ['department_id' => $agency->id, 'to_headquarters' => true, 'recipient_phone' => null, 'delivery_zone_id' => null])->assertCreated();
+        $this->order($this->merchantUser, ['to_department_id' => $agency->id, 'recipient_phone' => null, 'delivery_zone_id' => null])->assertCreated()
+            ->assertJsonPath('data.department', null);
+    }
+
     public function test_employees_order_and_see_only_for_their_departments(): void
     {
         $finance = $this->department(['name' => 'Finance']);
@@ -177,6 +207,30 @@ class DepartmentTest extends TestCase
         $this->putJson("/api/v1/merchants/{$this->merchant->id}/department-settings", ['department_settings' => ['staff_own_only' => false]])->assertOk();
         Sanctum::actingAs($staff);
         $this->getJson("/api/v1/orders/{$other}")->assertOk();
+    }
+
+    public function test_the_course_can_leave_from_the_headquarters_even_for_an_employee(): void
+    {
+        $finance = $this->department(['name' => 'Finance']);
+        $this->department(['name' => 'Marketing']);
+        $staff = $this->staff([$finance]);
+
+        // Départ obligatoire (réglage par défaut) : le siège est un départ, pour l'employé aussi
+        $id = $this->order($staff, ['from_headquarters' => true])->assertCreated()->assertJsonPath('data.department', null)->json('data.id');
+        // Il voit la course qu'il a créée, partie du siège
+        Sanctum::actingAs($staff);
+        $this->getJson("/api/v1/orders/{$id}")->assertOk();
+        $this->assertContains($id, collect($this->getJson('/api/v1/orders')->assertOk()->json('data'))->pluck('id')->all());
+
+        // Sans départ choisi, le gérant doit le dire (plusieurs départements)
+        $this->order($this->merchantUser)->assertUnprocessable()->assertJsonValidationErrors('department_id');
+        $this->order($this->merchantUser, ['from_headquarters' => true])->assertCreated();
+        // Du siège au siège : refusé
+        $this->order($this->merchantUser, ['from_headquarters' => true, 'to_headquarters' => true, 'recipient_phone' => null, 'delivery_zone_id' => null])
+            ->assertUnprocessable()->assertJsonValidationErrors('department_id');
+        // Du siège vers un département
+        $this->order($staff, ['from_headquarters' => true, 'to_department_id' => $finance->id, 'recipient_phone' => null, 'delivery_zone_id' => null])
+            ->assertCreated()->assertJsonPath('data.department', null);
     }
 
     public function test_department_quotas_warn_then_block_if_wanted(): void

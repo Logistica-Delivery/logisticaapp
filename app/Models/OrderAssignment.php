@@ -28,6 +28,8 @@ class OrderAssignment extends Model
         // Tournée : place dans l'ordre des livraisons du livreur
         'route_position',
         'route_planned_at',
+        // Placée toute seule dans un itinéraire déjà organisé (vide dès que le livreur réorganise)
+        'route_inserted_at',
     ];
 
     protected function casts(): array
@@ -42,6 +44,7 @@ class OrderAssignment extends Model
             'completed_at' => 'datetime',
             'route_position' => 'integer',
             'route_planned_at' => 'datetime',
+            'route_inserted_at' => 'datetime',
             'unreachable_at' => 'datetime',
             'late_alerted_at' => 'datetime',
         ];

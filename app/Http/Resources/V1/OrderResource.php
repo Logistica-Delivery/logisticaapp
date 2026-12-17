@@ -4,6 +4,7 @@ namespace App\Http\Resources\V1;
 
 use App\Enums\OrderEventType;
 use App\Enums\OrderStatus;
+use App\Enums\ShipmentType;
 use App\Models\Department;
 use App\Models\Order;
 use App\Services\Departments\Departments;
@@ -12,6 +13,8 @@ use App\Services\Labels\LabelSettings;
 use App\Services\Orders\ActivityOptions;
 use App\Services\Orders\AwaitingCourier;
 use App\Services\Orders\Cancellations;
+use App\Services\Orders\OrderProposals;
+use App\Services\Orders\OrderService;
 use App\Services\Orders\Reschedules;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -29,6 +32,8 @@ class OrderResource extends JsonResource
         return [
             'id' => $this->id,
             'tracking_code' => $this->tracking_code,
+            // Clé du lien de suivi public (« /suivi/… ») : le numéro de course seul n'ouvre pas la page
+            'tracking_key' => $this->trackingKey(),
             // Colis sur un bon de retour : remis depuis l'écran du bon
             'return_slip_id' => $this->return_slip_id,
             'merchant_reference' => $this->merchant_reference,
@@ -80,6 +85,8 @@ class OrderResource extends JsonResource
                 // Première date prévue, figée (la date de livraison suit les reports et devient le jour de la livraison)
                 'first_date' => $this->first_delivery_date?->toDateString(),
                 'time_slot' => $this->delivery_time_slot,
+                // Heure précise demandée par le client (« 17:30 »)
+                'time' => $this->delivery_time,
             ],
             // Commande préparée à l'entrepôt : pas de ramassage
             'from_warehouse' => $this->fromWarehouse(),
@@ -106,12 +113,25 @@ class OrderResource extends JsonResource
                 'weight_kg' => $this->weight_kg,
                 'is_fragile' => $this->is_fragile,
                 'is_express' => $this->is_express,
+                // Distribution, MAD : décharge à faire signer au destinataire, puis rendue au client
+                'requires_discharge' => (bool) $this->requires_discharge,
+                'discharge_note' => $this->discharge_note,
+                'discharge_returned_at' => $this->discharge_returned_at,
+                'discharge_slip_id' => $this->discharge_slip_id,
                 'merchant_note' => $this->merchant_note,
                 // Clients sous formule : pli, colis ou chèque, délai souhaité
                 'shipment_type' => $this->shipment_type?->value,
                 'shipment_type_label' => $this->shipment_type?->label(),
                 // Plis ou chèques remis ensemble (1 : un seul envoi)
                 'shipment_quantity' => (int) ($this->shipment_quantity ?? 1),
+                // Chèques, plis et colis remis dans la même course (vide : un seul type)
+                'shipment_contents' => array_map(fn (array $c) => [
+                    'type' => $c['type'],
+                    'label' => ShipmentType::tryFrom($c['type'])?->label(),
+                    'quantity' => (int) $c['quantity'],
+                ], $this->shipment_contents ?? []),
+                // Anciennes courses de distribution saisies ensemble (une par type d'envoi)
+                'shipment_group' => $this->shipment_group,
                 // Pli : ce que c'est (facture, courrier, carte d'invitation…)
                 'pli_kind' => $this->pli_kind,
                 // Valeur déclarée du colis (F CFA)
@@ -119,6 +139,9 @@ class OrderResource extends JsonResource
                 'delivery_delay' => $this->delivery_delay?->value,
             ],
             // Distribution, MAD : rien à encaisser, la course passe sur la facture du mois
+            // Gardée aujourd'hui malgré l'heure limite (administrateur, dispatch) et toujours prévue ce jour-là
+            'after_cutoff' => (bool) $this->after_cutoff
+                && $this->delivery_scheduled_date?->toDateString() === $this->first_delivery_date?->toDateString(),
             'billed_monthly' => in_array($this->activity, ActivityOptions::ACTIVITIES, true),
             // Preuve de remise demandée au livreur (réglages de l'entreprise ou du contrat), et celle reçue
             // (accusé de réception sur l'étiquette : sa photo est demandée)
@@ -155,6 +178,15 @@ class OrderResource extends JsonResource
                 'basis' => $this->billing_basis,
                 'label' => $this->pricing_details['billing']['label'] ?? null,
                 'amount' => $this->billing_amount,
+                // Plusieurs types d'envoi : une ligne par type (envoi, base, libellé, montant, envois comptés)
+                'lines' => array_map(fn (array $l) => [
+                    'type' => $l['type'] ?? null,
+                    'quantity' => (int) ($l['quantity'] ?? 1),
+                    'basis' => $l['basis'] ?? null,
+                    'label' => $l['label'] ?? null,
+                    'amount' => (int) ($l['amount'] ?? 0),
+                    'units' => (int) ($l['units'] ?? 1),
+                ], $this->pricing_details['billing']['lines'] ?? []),
             ] : null,
             'amounts' => [
                 'delivery_fee' => $this->delivery_fee,
@@ -187,6 +219,21 @@ class OrderResource extends JsonResource
             'max_attempts' => $this->max_attempts,
             // Colis non livré : décision attendue, ou décision déjà prise par le client
             'needs_decision' => $this->needsDecision(),
+            // Consignes du destinataire signalées par le livreur : heure, tiers, lieu de rencontre, repère…
+            'instructions' => $this->whenLoaded('instructionEvents', fn () => $this->instructionEvents
+                ->filter(fn ($e) => $user?->merchant_id === null || $e->visible_to_merchant)
+                ->map(fn ($e) => [
+                    'id' => $e->id,
+                    'label' => $e->incidentReason?->label,
+                    'note' => $e->note,
+                    'by' => $e->actor_name,
+                    'at' => $e->created_at,
+                ])->values()),
+            // Report ou retour signalé par le livreur, à valider par l'équipe ou le client (fiche de la course)
+            'proposal' => $this->whenLoaded('pendingProposal', fn () => $this->pendingProposal ? [
+                ...$this->pendingProposal->present(),
+                'can_decide' => $request->user() !== null && OrderProposals::canDecide($request->user(), $this->resource),
+            ] : null),
             // Note de suivi de l'équipe : tout pour l'équipe ; au client, seulement celles qu'on lui montre
             'follow_up' => $this->followUp($request),
             // Course reconduite à partir d'une autre
@@ -199,6 +246,8 @@ class OrderResource extends JsonResource
                 'approved_by' => $this->approved_by ? $this->resource->loadMissing('approver')->approver?->name : null,
                 'can_decide' => $request->user() && $this->resource->awaitingApproval() && app(Departments::class)->canApprove($request->user(), $this->resource),
             ] : null,
+            // Modification : possible ou non (statut), et champs verrouillés avec leur raison (après le ramassage, entrepôt)
+            'edit' => $this->editability(),
             'decision_editable' => $this->decisionEditable(),
             'merchant_decision' => $this->whenLoaded('merchantDecision', fn () => $this->merchantDecisionSummary()),
             'return_requested' => $this->return_requested,
@@ -259,6 +308,16 @@ class OrderResource extends JsonResource
             'by' => $event->actor_name,
             'at' => $event->created_at,
         ] : null;
+    }
+
+    /**
+     * @return array{allowed: bool, reason: ?string, locked: object}
+     */
+    private function editability(): array
+    {
+        $edit = OrderService::editability($this->resource);
+
+        return [...$edit, 'locked' => (object) $edit['locked']];
     }
 
     private function courierSummary($courier): ?array
@@ -323,6 +382,8 @@ class OrderResource extends JsonResource
             'located_at' => $d->located_at,
             'location_source' => $d->location_source,
             'deliveries_count' => $d->deliveries_count,
+            // Consignes permanentes de l'adresse, rappelées au livreur à chaque livraison
+            'instructions' => $d->instructions,
         ] : null;
     }
 }

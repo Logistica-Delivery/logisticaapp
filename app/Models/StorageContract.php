@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\StorageBillingType;
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\HasContractDocuments;
 use App\Support\Money;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -15,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class StorageContract extends Model
 {
     use BelongsToCompany;
+    use HasContractDocuments;
 
     protected $fillable = ['company_id', 'merchant_id', 'hub_id', 'billing_type', 'price', 'starts_on', 'ends_on', 'notes'];
 

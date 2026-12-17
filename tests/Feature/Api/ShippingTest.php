@@ -220,7 +220,7 @@ class ShippingTest extends TestCase
         $toMerchant = OutboundMessage::where('template_name', 'colis_expedie')->sole();
         $this->assertSame(['Boutique Test', $order->tracking_code, 'Jean Kouadio (Expédition Bouaké)', 'UTB Adjamé', 'A-15234', '3 000 F'], $toMerchant->payload);
 
-        $this->getJson("/api/v1/tracking/{$order->tracking_code}")
+        $this->getJson("/api/v1/tracking/{$order->trackingKey()}")
             ->assertJsonPath('data.status_label', 'Expédié')
             ->assertJsonPath('data.shipping_carrier', 'UTB Adjamé');
     }

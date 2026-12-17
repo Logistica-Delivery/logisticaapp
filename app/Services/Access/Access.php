@@ -153,7 +153,7 @@ class Access
             Role::Cashier => 'Caisse, reversements, factures, chiffre d\'affaires.',
             Role::HubAgent => 'Réception au dépôt, préparation, stock.',
             Role::Courier => 'Application livreur : ses missions.',
-            Role::FleetManager => 'Véhicules, événements terrain et atelier : pannes, mécaniciens.',
+            Role::FleetManager => 'Véhicules, événements terrain, atelier (pannes, mécaniciens) et magasin.',
             Role::Mechanic => 'Application mécanicien : les pannes qui lui sont confiées.',
             default => null,
         };

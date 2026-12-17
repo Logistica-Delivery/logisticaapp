@@ -40,10 +40,10 @@
           <b class="block">{{ m.value }} ★ {{ m.label }}</b><span class="text-slate-600">{{ m.description }}</span>
         </button>
       </div>
-      <!-- Ce qui n'est pas allé : liste déroulante, chaque choix s'ajoute (obligatoire si la note est basse) -->
+      <!-- Commentaire (motifs) : liste déroulante, chaque choix s'ajoute (obligatoire si la note est basse) -->
       <div v-if="form.stars">
         <label class="label" for="team-reason">
-          Ce qui n'est pas allé
+          Commentaire
           <span v-if="low">*</span><span v-else class="font-normal text-slate-600">(facultatif)</span>
         </label>
         <select id="team-reason" class="input sm:w-80" :value="''" @change="addReason">
@@ -57,7 +57,7 @@
         </div>
       </div>
       <div class="flex flex-wrap gap-2">
-        <input v-model="form.comment" class="input flex-1 min-w-40" placeholder="Commentaire (équipe)">
+        <input v-model="form.comment" class="input flex-1 min-w-40" placeholder="Précision (équipe)">
         <button class="btn-secondary" :disabled="!form.stars || (low && !form.reasons.length) || saving">Noter</button>
       </div>
     </form>

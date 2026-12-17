@@ -295,6 +295,8 @@ boutiques, statistiques avancées).
 
 **Mise en ligne** (Docker derrière Apache, certificat Let's Encrypt) : [`docs/DEPLOIEMENT.md`](docs/DEPLOIEMENT.md).
 
+**Passation** (accès, clés et mots de passe, coffre-fort, kit d'urgence remis à Logistica) : [`docs/PASSATION.md`](docs/PASSATION.md).
+
 ### Formules des clients : distribution et mise à disposition (MAD)
 
 En dehors des courses ordinaires (frais déduits course par course), un client peut avoir une **formule**

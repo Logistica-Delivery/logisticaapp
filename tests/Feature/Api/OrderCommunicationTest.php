@@ -87,7 +87,7 @@ class OrderCommunicationTest extends TestCase
         ])->assertOk();
 
         Notification::assertSentTo($this->merchantUser, OrderAlert::class, fn (OrderAlert $n) => $n->kind === 'incident'
-            && str_contains($n->body, 'Destinataire injoignable')
+            && str_contains($n->body, 'Le destinataire ne répond pas au téléphone')
             && str_contains($n->body, 'Téléphone éteint'));
         Notification::assertSentTo([$this->admin, $this->dispatcher], OrderAlert::class, fn (OrderAlert $n) => $n->kind === 'incident');
         Notification::assertNotSentTo($this->courierA->user, OrderAlert::class);
@@ -178,11 +178,11 @@ class OrderCommunicationTest extends TestCase
         $this->app['auth']->forgetGuards();
         Notification::fake();
 
-        $this->getJson("/api/v1/tracking/{$order->tracking_code}")->assertOk()
+        $this->getJson("/api/v1/tracking/{$order->trackingKey()}")->assertOk()
             ->assertJsonPath('data.location_shared', false)->assertJsonPath('data.can_share_location', true);
 
-        $this->postJson("/api/v1/tracking/{$order->tracking_code}/location", ['lat' => 95, 'lng' => -4])->assertUnprocessable();
-        $this->postJson("/api/v1/tracking/{$order->tracking_code}/location", ['lat' => 5.3456789, 'lng' => -3.9876543])
+        $this->postJson("/api/v1/tracking/{$order->trackingKey()}/location", ['lat' => 95, 'lng' => -4])->assertUnprocessable();
+        $this->postJson("/api/v1/tracking/{$order->trackingKey()}/location", ['lat' => 5.3456789, 'lng' => -3.9876543])
             ->assertOk()->assertJsonPath('data.location_shared', true);
 
         $order->refresh();
@@ -196,13 +196,13 @@ class OrderCommunicationTest extends TestCase
         Notification::assertSentTo($this->courierA->user, OrderAlert::class, fn (OrderAlert $n) => $n->kind === 'recipient_location');
 
         // Les coordonnées ne sont jamais renvoyées par la page publique
-        $json = $this->getJson("/api/v1/tracking/{$order->tracking_code}")->assertJsonPath('data.location_shared', true)->getContent();
+        $json = $this->getJson("/api/v1/tracking/{$order->trackingKey()}")->assertJsonPath('data.location_shared', true)->getContent();
         $this->assertStringNotContainsString('5.3456789', $json);
 
         // Colis livré : plus de position attendue
         $order->forceFill(['status' => 'delivered', 'delivered_at' => now()])->save();
-        $this->getJson("/api/v1/tracking/{$order->tracking_code}")->assertJsonPath('data.can_share_location', false);
-        $this->postJson("/api/v1/tracking/{$order->tracking_code}/location", ['lat' => 5.3, 'lng' => -4])->assertStatus(422);
+        $this->getJson("/api/v1/tracking/{$order->trackingKey()}")->assertJsonPath('data.can_share_location', false);
+        $this->postJson("/api/v1/tracking/{$order->trackingKey()}/location", ['lat' => 5.3, 'lng' => -4])->assertStatus(422);
         $this->postJson('/api/v1/tracking/LV-XXXX-XXXX/location', ['lat' => 5.3, 'lng' => -4])->assertNotFound();
     }
 
@@ -212,7 +212,7 @@ class OrderCommunicationTest extends TestCase
         $this->outForDelivery($order);
 
         $this->app['auth']->forgetGuards();
-        $response = $this->getJson('/api/v1/tracking/'.strtolower($order->tracking_code))
+        $response = $this->getJson('/api/v1/tracking/'.strtolower($order->trackingKey()))
             ->assertOk()
             ->assertJsonPath('data.status', 'out_for_delivery')
             ->assertJsonPath('data.status_label', 'En chemin')

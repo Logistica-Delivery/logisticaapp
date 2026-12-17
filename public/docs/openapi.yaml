@@ -285,7 +285,7 @@ paths:
       tags: [Courses]
       summary: Suivre une course (avec son historique)
       parameters:
-        - { name: tracking_code, in: path, required: true, schema: { type: string, example: LV-7K2M-QX9P } }
+        - { name: tracking_code, in: path, required: true, schema: { type: string, example: E-000427 } }
       responses:
         '200':
           description: Course et événements
@@ -707,7 +707,7 @@ components:
     Order:
       type: object
       properties:
-        tracking_code: { type: string, example: LV-7K2M-QX9P }
+        tracking_code: { type: string, example: E-000427 }
         merchant_reference: { type: [string, 'null'] }
         status: { $ref: '#/components/schemas/Status' }
         status_label: { type: string, example: En chemin }

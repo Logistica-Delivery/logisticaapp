@@ -43,6 +43,7 @@
           <option v-for="a in catalog.activities" :key="a.value" :value="a.value">{{ a.label }}</option>
         </select>
       </div>
+      <p v-if="tab === 'archived'" class="text-xs text-slate-600">Comptes supprimés qui avaient un historique (courses, argent) : gardés sans données personnelles pour que les comptes restent justes. Ils ne peuvent plus se connecter ni être réactivés.</p>
       <p v-if="tab === 'inactive'" class="text-xs text-amber-800">Comptes actifs jamais connectés, ou sans connexion depuis {{ summary?.inactive_days || 30 }} jours : à relancer (lien de connexion) ou à suspendre.</p>
     </div>
 
@@ -101,8 +102,8 @@
               <span v-if="actions(u).length" class="relative inline-block">
                 <button type="button" :class="['rounded-lg border px-2 py-1', menu === u.id ? 'border-red-500 bg-red-50' : '']" :aria-label="`Actions pour ${u.name}`" :aria-expanded="menu === u.id" @click.stop="menu = menu === u.id ? null : u.id">⋯</button>
                 <div v-if="menu === u.id" class="absolute right-0 top-9 z-20 w-72 rounded-xl border bg-white p-1 text-left shadow-lg" role="menu" @click.stop>
-                  <template v-for="a in actions(u)" :key="a.key">
-                    <hr v-if="a.danger" class="my-1">
+                  <template v-for="(a, i) in actions(u)" :key="a.key">
+                    <hr v-if="a.danger && !actions(u)[i - 1]?.danger" class="my-1">
                     <button type="button" role="menuitem" :class="['flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-slate-50', a.danger ? 'text-red-600' : '']" @click="run(a.key, u)"><Icone v-if="a.icon" :nom="a.icon" taille="petite" />{{ a.label }}</button>
                   </template>
                 </div>
@@ -187,6 +188,9 @@
       </div>
     </Modal>
 
+    <!-- Suppression : définitive sans historique, sinon anonymisé et archivé -->
+    <RemoveAccountModal :user="removing" @close="removing = null" @removed="reload(false)" />
+
     <!-- Historique du compte -->
     <Modal :open="!!history" :title="history ? `Historique : ${history.user.name}` : ''" @close="history = null">
       <div v-if="history" class="text-sm">
@@ -226,6 +230,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import http, { apiErrorMessage } from '../../bootstrap/axios'
 import Modal from '../../components/Modal.vue'
+import RemoveAccountModal from '../../components/RemoveAccountModal.vue'
 import PermissionPicker from '../../components/access/PermissionPicker.vue'
 import ScopeFields from '../../components/access/ScopeFields.vue'
 import AccessPreview from '../../components/access/AccessPreview.vue'
@@ -245,6 +250,7 @@ const TABS = [
   { key: 'merchants', label: 'Comptes clients' },
   { key: 'suspended', label: 'Suspendus' },
   { key: 'inactive', label: 'À vérifier' },
+  { key: 'archived', label: 'Supprimés' },
 ]
 // Explication des rôles intégrés (les rôles sur mesure gardent leur description)
 const ROLE_HELP = {
@@ -278,6 +284,7 @@ const menu = ref(null)
 const preview = ref(null)
 const confirm = ref(null)
 const history = ref(null)
+const removing = ref(null)
 const invitation = ref(null)
 const busy = ref(false)
 const showPassword = ref(false)
@@ -316,6 +323,7 @@ const counters = computed(() => {
 
 // Pastilles d'état
 function badges(u) {
+  if (u.archived_at) return [{ text: 'Supprimé', cls: 'bg-slate-200 text-slate-600' }]
   const out = [u.status === 'active' ? { text: 'Actif', cls: 'bg-emerald-100 text-emerald-800' } : { text: 'Suspendu', cls: 'bg-slate-200 text-slate-600' }]
   if (u.status === 'active' && !u.last_login_at) out.push({ text: 'jamais connecté', cls: 'bg-amber-100 text-amber-800' })
   else if (u.status === 'active' && u.inactive_days >= (summary.value?.inactive_days || 30)) out.push({ text: `inactif depuis ${u.inactive_days} j`, cls: 'bg-amber-100 text-amber-800' })
@@ -331,8 +339,10 @@ function ago(at) {
 }
 
 // Un compte modifiable : jamais le sien, jamais un client (géré dans sa fiche), jamais plus puissant que soi
-const canEdit = (u) => auth.can('users.manage') && u.id !== auth.user.id && !u.merchant_id && (!u.role || assignable.value.some((r) => r.value === u.role))
+const canEdit = (u) => auth.can('users.manage') && !u.archived_at && u.id !== auth.user.id && !u.merchant_id && (!u.role || assignable.value.some((r) => r.value === u.role))
 function actions(u) {
+  // Compte supprimé (archivé) : seulement son historique
+  if (u.archived_at) return auth.can('users.view') ? [{ key: 'history', icon: 'historique', label: 'Historique du compte' }] : []
   const manage = canEdit(u)
   const list = []
   if (manage) list.push({ key: 'edit', icon: 'modifier', label: 'Modifier le compte' })
@@ -346,6 +356,7 @@ function actions(u) {
   if (auth.can('users.view')) list.push({ key: 'history', icon: 'historique', label: 'Historique du compte' })
   if (auth.can('users.manage') && u.id !== auth.user.id && (manage || u.merchant_id)) list.push({ key: 'logout', icon: 'deconnexion', label: 'Déconnecter de tous ses appareils' })
   if (manage && u.status === 'active') list.push({ key: 'suspend', icon: 'pause', label: 'Suspendre le compte', danger: true })
+  if (auth.can('users.manage') && u.id !== auth.user.id && (manage || u.merchant_id)) list.push({ key: 'remove', icon: 'supprimer', label: 'Supprimer le compte', danger: true })
   return list
 }
 
@@ -361,6 +372,7 @@ function run(key, u) {
     history: () => openHistory(u),
     logout: () => ask('logout', u),
     suspend: () => ask('suspend', u),
+    remove: () => { removing.value = { id: u.id, name: u.name, courier: !!u.courier_id } },
   })[key]?.()
 }
 

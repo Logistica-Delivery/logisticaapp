@@ -23,6 +23,7 @@
           </p>
           <p class="line-clamp-2 leading-snug opacity-90">{{ toast.message }}</p>
         </button>
+        <button v-if="toast.action" type="button" class="shrink-0 self-center rounded-lg px-2 py-1 text-sm font-semibold underline hover:bg-black/5" @click.stop="act(toast)">{{ toast.action.label }}</button>
         <button type="button" class="-my-1 grid h-9 w-9 shrink-0 place-items-center rounded-full text-lg leading-none opacity-60 hover:bg-black/5 hover:opacity-100" aria-label="Fermer l'alerte" @click.stop="toasts.dismiss(toast.id)"><Icone nom="fermer" taille="petite" /></button>
       </div>
     </TransitionGroup>
@@ -75,6 +76,11 @@ function open(toast) {
   toasts.dismiss(toast.id)
   if (toast.href) router.push(toast.href)
   else if (toast.to) router.push(`${auth.homeRoute}/courses/${toast.to}`)
+}
+
+function act(toast) {
+  toasts.dismiss(toast.id)
+  toast.action.run()
 }
 
 // Le reste se lit dans la cloche (ou la page Notifications des applications mobiles)

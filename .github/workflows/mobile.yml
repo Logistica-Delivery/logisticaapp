@@ -1,19 +1,14 @@
 name: Applications mobiles
 
-# APK Android de test des applications Jibiat Livreur et Jibiat E-commerçant.
-# À télécharger dans l'onglet Actions (section « Artifacts » de l'exécution), puis à installer sur le téléphone.
+# APK Android de Jibiat Livreur, Jibiat Livreur (préprod) (reliée à la préproduction, code d'accès demandé au
+# premier lancement) et Jibiat E-commerçant. Toujours dans l'onglet Actions (section « Artifacts »).
+# Application livreur signée avec la clé fixe (secrets ANDROID_*) et envoyée au site, page /application-livreur
+# (secret COURIER_APK_UPLOAD_TOKEN) : la préprod depuis main, la production depuis production.
 on:
   workflow_dispatch:
+  # Chaque commit de main et de production a son APK : le serveur propose celui de la version qu'il fait tourner
   push:
-    branches: [main, master]
-    paths:
-      - 'mobile/**'
-      - 'resources/js/**'
-      - 'resources/css/app.css'
-      - 'vite.mobile.config.js'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/mobile.yml'
+    branches: [main, master, production]
   pull_request:
     paths:
       - 'mobile/**'
@@ -29,12 +24,19 @@ concurrency:
 
 jobs:
   android:
-    name: Android (${{ matrix.app }})
+    name: Android (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        app: [livreur, ecommercant]
+        include:
+          - { name: livreur, app: livreur, script: 'mobile:livreur', gradle: '', site: 'https://app.logisticadelivery.com', branch: production }
+          - { name: livreur-preprod, app: livreur, script: 'mobile:livreur:preprod', gradle: '-Ppreprod', site: 'https://preprod.logisticadelivery.com', branch: main }
+          - { name: ecommercant, app: ecommercant, script: 'mobile:ecommercant', gradle: '', site: '', branch: '' }
+    env:
+      APP_VERSION_CODE: ${{ github.run_number }}
+      # Application livreur signée seulement si la clé est dans les secrets (jamais pour une PR venue d'ailleurs)
+      SIGNED: ${{ matrix.app == 'livreur' && secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -48,12 +50,50 @@ jobs:
           cache: gradle
       - run: npm ci
       - name: Écrans de l'application et projet Android
-        run: npm run mobile:${{ matrix.app }}
-      - name: APK de test
+        run: npm run ${{ matrix.script }}
+      - name: Clé de signature
+        if: env.SIGNED == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: APK
         working-directory: mobile/${{ matrix.app }}/android
-        run: ./gradlew assembleDebug --no-daemon
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ "$SIGNED" = true ]; then
+            ./gradlew assembleRelease --no-daemon ${{ matrix.gradle }}
+            apk=app/build/outputs/apk/release/app-release.apk
+          else
+            ./gradlew assembleDebug --no-daemon ${{ matrix.gradle }}
+            apk=app/build/outputs/apk/debug/app-debug.apk
+          fi
+          echo "APK_PATH=mobile/${{ matrix.app }}/android/$apk" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
-          name: jibiat-${{ matrix.app }}-apk
-          path: mobile/${{ matrix.app }}/android/app/build/outputs/apk/debug/app-debug.apk
+          name: jibiat-${{ matrix.name }}-apk
+          path: ${{ env.APK_PATH }}
           retention-days: 30
+      # Page /application-livreur : APK signé envoyé au site qui correspond à la branche (production ou préproduction)
+      - name: Envoi au site (page de téléchargement)
+        if: >-
+          env.SIGNED == 'true' && github.event_name != 'pull_request' && matrix.site != ''
+          && github.ref == format('refs/heads/{0}', matrix.branch)
+        env:
+          UPLOAD_TOKEN: ${{ secrets.COURIER_APK_UPLOAD_TOKEN }}
+        run: |
+          if [ -z "$UPLOAD_TOKEN" ]; then
+            echo "::warning::Secret COURIER_APK_UPLOAD_TOKEN absent : APK non envoyé (voir docs/APPLICATIONS-MOBILES.md)"
+            exit 0
+          fi
+          # Le site peut être en pleine mise à jour (préproduction : installée juste après la fusion) : on réessaie
+          curl --fail-with-body -sS --retry 6 --retry-delay 30 --retry-all-errors --max-time 300 \
+            -H "Authorization: Bearer $UPLOAD_TOKEN" -H "Accept: application/json" \
+            -F "apk=@$APK_PATH" -F "version_code=$APP_VERSION_CODE" -F "version_name=1.$APP_VERSION_CODE" \
+            -F "commit=$GITHUB_SHA" "${{ matrix.site }}/api/internal/courier-app"
+          echo
+          echo "Envoyé : version 1.$APP_VERSION_CODE à ${{ matrix.site }}"

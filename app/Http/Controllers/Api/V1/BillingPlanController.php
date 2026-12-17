@@ -43,7 +43,7 @@ class BillingPlanController extends Controller
         $state = $data['state'] ?? 'current';
 
         $plans = BillingPlan::query()
-            ->with(['merchant.company', 'couriers.user', 'zones'])
+            ->with(['merchant.company', 'couriers.user', 'zones'])->withCount('documents')
             ->when($data['activity'] ?? null, fn ($q, $a) => $q->where('activity', $a))
             ->when($state === 'current', fn ($q) => $q->activeOn($today))
             ->when($state === 'upcoming', fn ($q) => $q->whereDate('starts_on', '>', $today))
@@ -89,7 +89,7 @@ class BillingPlanController extends Controller
     {
         abort_unless($request->user()->can(Permission::MerchantsView->value), 403);
 
-        return BillingPlanResource::collection($merchant->billingPlans()->with(['couriers.user', 'zones'])->get()
+        return BillingPlanResource::collection($merchant->billingPlans()->with(['couriers.user', 'zones'])->withCount('documents')->get()
             ->filter(fn (BillingPlan $p) => $request->user()->seesActivity($p->activity))->values());
     }
 

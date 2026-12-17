@@ -17,6 +17,7 @@ use App\Services\Finance\ClientCreditNotes;
 use App\Services\Finance\ClientInvoicing;
 use App\Services\Finance\ClientSpace;
 use App\Services\Finance\Fne;
+use App\Services\Pricing\ClientPricing;
 use App\Support\InvoicePayments;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -290,15 +291,15 @@ class ClientInvoiceController extends Controller
             $rows[] = [
                 $o->department?->name ?? '', $o->department?->cost_center ?? '', $o->tracking_code, $o->created_at->format('d/m/Y'),
                 $o->requested_by ?? '', $o->toDepartment?->name ?? ($o->recipient_name ?? ''), $o->deliveryZone?->name ?? '',
-                $o->shipment_type?->label() ?? '', (string) max(1, (int) $o->billing_units), $o->billing_basis ?? '',
-                $o->billing_basis === 'forfait' ? '' : (string) (int) $o->billing_amount,
+                self::shipment($o), (string) max(1, (int) $o->billing_units), $o->billing_basis ?? '',
+                $o->billing_basis === 'forfait' && (int) $o->billing_amount === 0 ? '' : (string) (int) $o->billing_amount,
             ];
         }
         $rows[] = [];
         $rows[] = ['Total par département', 'Centre de coûts', '', '', '', '', '', '', '', '', 'Montant'];
         foreach ($clientInvoice->lines->groupBy(fn ($l) => (int) $l->department_id) as $group) {
             $department = $group->first()->department ?? $clientInvoice->loadMissing('department')->department;
-            $rows[] = [$department?->name ?? 'Sans département', $department?->cost_center ?? '', '', '', '', '', '', '', '', '', (string) $group->sum('amount')];
+            $rows[] = [$department?->name ?? 'Siège', $department?->cost_center ?? '', '', '', '', '', '', '', '', '', (string) $group->sum('amount')];
         }
         if ($clientInvoice->vat_amount > 0) {
             $rows[] = ['Total hors taxe', '', '', '', '', '', '', '', '', '', (string) $clientInvoice->total_ht];
@@ -370,7 +371,7 @@ class ClientInvoiceController extends Controller
             // Facture ventilée : sous-total de chaque département (avec son centre de coûts)
             'departments' => $invoice->lines->whereNotNull('department_id')->isEmpty() ? [] : $invoice->lines->groupBy(fn ($l) => (int) $l->department_id)
                 ->map(fn ($group, $id) => [
-                    ...($this->departmentBrief($group->first()->department) ?? ['id' => null, 'name' => 'Sans département', 'label' => 'Sans département', 'cost_center' => null]),
+                    ...($this->departmentBrief($group->first()->department) ?? ['id' => null, 'name' => 'Siège', 'label' => 'Siège', 'cost_center' => null]),
                     'total' => (int) $group->sum('amount'),
                 ])->values(),
             'payments' => $invoice->payments->map(fn ($p) => [
@@ -389,13 +390,13 @@ class ClientInvoiceController extends Controller
                 'created_at' => $o->created_at,
                 'recipient_name' => $o->recipient_name,
                 'destination' => $o->deliveryZone?->name,
-                'shipment_type' => $o->shipment_type?->label(),
+                'shipment_type' => self::shipment($o),
                 'delivery_delay' => $o->delivery_delay?->label(),
                 'weight_kg' => $o->weight_kg,
                 'status' => $o->status->value,
                 'status_label' => $o->status->label(),
                 'basis' => $o->billing_basis,
-                'amount' => $o->billing_basis === 'forfait' ? null : $o->billing_amount,
+                'amount' => $o->billing_basis === 'forfait' && (int) $o->billing_amount === 0 ? null : $o->billing_amount,
                 'units' => max(1, (int) $o->billing_units),
                 'department' => $o->department?->label(),
                 'requested_by' => $o->requested_by,
@@ -425,5 +426,16 @@ class ClientInvoiceController extends Controller
         abort_unless($request->user()->merchant_id === null && $request->user()->can(Permission::InvoicesManage->value), 403);
         $invoice = $request->route('clientInvoice');
         abort_if($invoice instanceof ClientInvoice && ! $request->user()->seesActivity($invoice->activity), 404);
+    }
+
+    /** Envoi d'une course dans l'annexe : « Pli », ou le détail « 1 chèque + 3 plis + 2 colis » */
+    private static function shipment(Order $o): string
+    {
+        $contents = $o->shipment_contents ?? [];
+        if (count($contents) > 1) {
+            return implode(' + ', array_map(fn (array $c) => ClientPricing::contentLabel((string) $c['type'], (int) $c['quantity']), $contents));
+        }
+
+        return $o->shipment_type?->label() ?? '';
     }
 }

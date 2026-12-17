@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\OutboundMessage;
 use App\Models\ReturnHandover;
 use App\Models\User;
+use App\Notifications\ReturnHandoverStarted;
 use App\Notifications\ReturnHandoverToReview;
 use App\Services\WhatsApp\Conversation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -199,5 +200,27 @@ class ReturnHandoverTest extends TestCase
         Sanctum::actingAs($this->courierB->user);
         $this->postJson('/api/v1/courier/return-handovers', ['merchant_id' => $this->merchant->id])->assertJsonValidationErrors('merchant_id');
         $this->assertStringContainsString('Aucun retour', $this->whatsapp('retour'));
+    }
+
+    public function test_merchant_is_notified_once_when_the_courier_arrives(): void
+    {
+        Notification::fake();
+        $this->toReturn();
+        $this->toReturn();
+
+        $data = $this->start();
+        // WhatsApp de l'agence pas relié : l'écran du livreur le sait (confirmation dans l'application)
+        $this->assertFalse($data['whatsapp_connected']);
+        $this->assertNull($data['whatsapp_link']);
+        Notification::assertSentTo($this->merchantUser, ReturnHandoverStarted::class, function (ReturnHandoverStarted $n) use ($data) {
+            $payload = $n->toArray($this->merchantUser);
+
+            return $n->handover->id === $data['id'] && $n->count === 2 && str_contains($payload['title'], '2 colis');
+        });
+
+        // Le livreur rouvre l'écran : pas de seconde notification
+        $this->start();
+        Notification::assertSentToTimes($this->merchantUser, ReturnHandoverStarted::class, 1);
+        Notification::assertNotSentTo($this->dispatcher, ReturnHandoverStarted::class);
     }
 }

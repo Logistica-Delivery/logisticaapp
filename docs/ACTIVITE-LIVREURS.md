@@ -1,9 +1,19 @@
 # Activité des livreurs
 
-Une seule entrée de menu, **Activité des livreurs** (`/admin/activite`), avec des onglets : Suivi du jour, Carte,
-Disponibles, Colis en main, Remontées terrain, Planning. Les anciennes adresses (`/admin/carte`, `/admin/planning`…)
-mènent au bon onglet. Chaque onglet suit son droit (le planning et les remontées ont le leur). Sur téléphone :
-onglet **Livreurs** dans la barre du bas.
+Une seule entrée de menu, **Activité des livreurs** (`/admin/activite`), en un écran (charte Jibiat livraison) :
+- **chiffres de l'équipe** : en mission et libres maintenant (un clic filtre la liste), livrées avec l'avancement,
+  échecs avec le taux de réussite (et l'habituel), fin estimée, **argent chez les livreurs** et colis en main ;
+- à gauche **les livreurs**, en liste ou sur la carte (`/admin/activite/carte`) ; états en pastilles avec compteurs
+  (à surveiller, en mission, en MAD, libres, hors service, retards d'avant), zone avec recherche ; la fiche d'un
+  livreur s'ouvre sous la liste ;
+- à droite **À surveiller** : remontées terrain à traiter en direct (« Traité » en un clic), colis gardés trop
+  longtemps, livreurs libres près de colis à ramasser, et les liens vers les **écrans détaillés** : Disponibles,
+  Pointages, Colis en main, Remontées terrain (retour par « ← Activité des livreurs »).
+
+Le planning n'est plus dans l'activité : il a sa page, `/admin/planning` (menu Livraison › Planning des livreurs),
+et `/admin/activite/planning` y mène. Les anciennes adresses (`/admin/carte`, `/admin/terrain`…) mènent au bon écran. Chaque écran suit son droit (le planning et les remontées
+ont le leur ; sans le suivi du jour, on arrive sur le premier écran permis). Sur téléphone : onglet **Livreurs**
+dans la barre du bas.
 
 ## Suivi du jour
 - Par livreur : livraisons et ramassages faits sur prévus, échecs, colis et argent en main, rythme et taux de

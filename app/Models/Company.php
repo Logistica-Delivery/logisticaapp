@@ -153,6 +153,7 @@ class Company extends Model
             'vehicle_settings' => 'array',
             'department_settings' => 'array',
             'destination_settings' => 'array',
+            'destination_sectors' => 'array',
             'shipment_settings' => 'array',
             'shift_settings' => 'array',
             'weekly_report' => 'boolean',

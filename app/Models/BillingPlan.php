@@ -6,6 +6,7 @@ use App\Enums\Activity;
 use App\Enums\BillingFormula;
 use App\Enums\DeliveryDelay;
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\HasContractDocuments;
 use App\Models\Scopes\ActivityScope;
 use App\Services\Orders\ActivityOptions;
 use App\Support\Money;
@@ -24,6 +25,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class BillingPlan extends Model
 {
     use BelongsToCompany;
+    use HasContractDocuments;
 
     protected $fillable = [
         'company_id', 'merchant_id', 'formula', 'activity', 'monthly_fee', 'included_quantity', 'overage_price',

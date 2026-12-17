@@ -282,7 +282,7 @@ class CourierRatingController extends Controller
             'comment' => ['nullable', 'string', 'max:500'],
             'delivery_code' => ['required', 'string', 'max:10'],
         ], [], ['stars' => 'note', 'delivery_code' => 'code de livraison']);
-        $order = Order::withoutGlobalScopes()->whereNull('deleted_at')->where('tracking_code', mb_strtoupper(trim($code)))->with('company')->first();
+        $order = Order::withoutGlobalScopes()->whereNull('deleted_at')->trackingKey($code)->with('company')->first();
         abort_if($order === null, 404);
         if (! hash_equals((string) $order->delivery_code, trim($data['delivery_code']))) {
             throw new BusinessRuleException('Code de livraison incorrect.', 'delivery_code');

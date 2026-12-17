@@ -1,31 +1,35 @@
 <template>
   <div class="space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <!-- Titre et, juste en face, le jour affiché : aujourd'hui par défaut (retards compris), gardé d'un onglet à l'autre -->
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h1 class="text-xl font-bold">Courses</h1>
-        <div
-          v-if="isStaff" class="flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="Jour affiché"
-          :title="filters.day ? 'Seulement les courses prévues ce jour (jours passés dans « Courses en retard »)' : null"
-        >
-          <Icone nom="date" taille="petite" class="text-slate-600" />
-          <button
-            v-for="d in DAY_CHOICES" :key="d.label" type="button"
-            :class="['rounded-full px-3 py-1 ring-1', filters.day === d.value ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white ring-slate-300']"
-            :aria-pressed="filters.day === d.value"
-            @click="setDay(d.value)"
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <!-- Titre et, juste en face, le jour affiché : aujourd'hui par défaut (retards compris), gardé d'un onglet à l'autre ;
+           juste en dessous, l'activité (commune aux quatre écrans Courses) -->
+      <div class="min-w-0 flex-1 basis-[30rem] space-y-2">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <h1 class="text-xl font-bold">Courses</h1>
+          <div
+            v-if="isStaff" class="flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="Jour affiché"
+            :title="filters.day ? 'Seulement les courses prévues ce jour (jours passés dans « Courses en retard »)' : null"
           >
-            {{ d.label }}<span v-if="d.count" class="ml-1 opacity-75">({{ d.count }})</span>
-          </button>
-          <input
-            type="date" class="input w-auto py-1"
-            :value="filters.day && filters.day !== todayIso && filters.day !== tomorrowIso ? filters.day : ''"
-            aria-label="Autre jour" title="Autre jour"
-            @change="$event.target.value && setDay($event.target.value)"
-          >
+            <Icone nom="date" taille="petite" class="text-slate-600" />
+            <button
+              v-for="d in DAY_CHOICES" :key="d.label" type="button"
+              :class="['rounded-full px-3 py-1 ring-1', filters.day === d.value ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white ring-slate-300']"
+              :aria-pressed="filters.day === d.value"
+              @click="setDay(d.value)"
+            >
+              {{ d.label }}<span v-if="d.count" class="ml-1 opacity-75">({{ d.count }})</span>
+            </button>
+            <input
+              type="date" class="input w-auto py-1"
+              :value="filters.day && filters.day !== todayIso && filters.day !== tomorrowIso ? filters.day : ''"
+              aria-label="Autre jour" title="Autre jour"
+              @change="$event.target.value && setDay($event.target.value)"
+            >
+          </div>
         </div>
+        <ActivityFilter v-if="isStaff" note="Cartes, étapes et listes des écrans Courses suivent ce choix." @change="setActivity" />
       </div>
-      <div class="flex gap-2">
+      <div class="flex shrink-0 gap-2">
         <RouterLink v-if="isStaff && auth.can('settings.manage')" to="/admin/reglages/courses" class="btn-secondary" title="Réglages des courses" aria-label="Réglages des courses"><Icone nom="reglages" /></RouterLink>
         <RouterLink v-if="auth.can('orders.create')" :to="`${auth.homeRoute}/courses/import`" class="btn-secondary"><Icone nom="importer" />Importer</RouterLink>
         <RouterLink v-if="auth.can('orders.create')" :to="`${auth.homeRoute}/courses/nouvelle`" :class="['btn-primary', isStaff ? 'hidden md:inline-flex' : '']">+ Nouvelle course</RouterLink>
@@ -56,8 +60,8 @@
       </button>
     </div>
 
-    <!-- Activités côte à côte : toutes, ou une seule (e-commerce, distribution, MAD) -->
-    <div v-if="activityChoices.length > 1" class="flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="Activité">
+    <!-- Client : activités de son entreprise côte à côte (l'équipe choisit l'activité sous le jour) -->
+    <div v-if="!isStaff && activityChoices.length > 1" class="flex flex-wrap items-center gap-2 text-sm" role="group" aria-label="Activité">
       <span class="text-slate-600">Activité :</span>
       <button
         v-for="a in [{ value: '', label: 'Toutes' }, ...activityChoices]" :key="a.value" type="button"
@@ -244,14 +248,17 @@
           <option value="delivery">Livraison</option>
           <option value="return">Retour</option>
         </select>
-        <SearchSelect
-          v-model="bulk.courier_id" input-class="input w-auto min-w-[14rem]" placeholder="Livreur…" :allow-empty="false" :empty-value="null" aria-label="Livreur"
-          :options="couriers.map((c) => ({ value: c.id, label: c.name, hint: `${c.active_assignments_count} en cours${c.is_available ? '' : ' · indisponible'}${madSuffix(c)}`, search: c.phone }))"
+        <!-- Choix du livreur : même fenêtre que dans le tableau (recherche, état de chacun) -->
+        <button class="btn-primary" :disabled="assigning" @click="bulkPicking = true"><Icone nom="livreur" />{{ assigning ? 'Assignation…' : 'Choisir le livreur' }}</button>
+        <AssignCourierModal
+          :open="bulkPicking" :title="`Assigner ${selected.length} course(s)`" :subtitle="bulkSubtitle" :zone="bulkZone"
+          :what="selected.length > 1 ? `ces ${selected.length} courses` : 'cette course'" :busy="assigning"
+          @close="bulkPicking = false" @pick="(c) => { bulk.courier_id = c.id; bulkPicking = false; bulkAssign() }"
         />
-        <button class="btn-primary" :disabled="!bulk.courier_id || assigning" @click="bulkAssign">Assigner</button>
         <button v-if="auth.can('orders.dispatch') && withCourierSelected.length" class="btn-secondary text-red-700" :disabled="assigning" @click="bulkUnassign">
           Retirer le livreur ({{ withCourierSelected.length }})
         </button>
+        <button v-if="auth.can('orders.dispatch')" class="btn-secondary" @click="openBulkEdit"><Icone nom="modifier" />Jour ou lieu</button>
         <!-- Distribution : liste à faire signer à chaque remise -->
         <a :href="`/feuille-de-route?ids=${selected.join(',')}`" target="_blank" class="btn-secondary"><Icone nom="imprimer" />Feuille de route</a>
         <a :href="`/etiquettes?ids=${selected.join(',')}`" target="_blank" class="btn-secondary"><Icone nom="etiquette" />Étiquettes</a>
@@ -288,9 +295,13 @@
           </div>
           <div class="text-xs text-slate-600">{{ o.pickup.zone_name }} → {{ o.delivery.zone_name }}<span v-if="isStaff && o.merchant"> · {{ o.merchant.business_name }}</span></div>
           <OrderStatusCell :order="o" :late="isLate(o)" :carried="isCarried(o)" :late-day="deliveryDay(o)" @decide="deciding = $event" />
-          <CourierCell v-if="o.pickup_courier || o.delivery_courier || o.held_by || (isDispatch && o.awaiting_courier)" :order="o" :couriers="couriers" :can-dispatch="isDispatch" class="text-slate-700" @updated="replaceOrder" />
+          <CourierCell v-if="isDispatch || o.pickup_courier || o.delivery_courier || o.held_by" :order="o" :couriers="couriers" :can-dispatch="isDispatch" class="text-slate-700" @updated="replaceOrder" />
+          <div v-if="o.after_cutoff" class="text-xs font-medium text-amber-800"><Icone nom="heure" taille="petite" class="inline align-[-0.15em]" /> Après l'heure limite</div>
           <div v-if="o.internal_late || o.internal_risk" :class="['text-xs font-medium', o.internal_late ? 'text-red-600' : 'text-amber-700']"><Icone :nom="o.internal_late ? 'rappel' : 'alerte'" taille="petite" class="inline align-[-0.15em]" /> {{ o.internal_late ? 'Délai interne dépassé' : 'Risque de retard' }} ({{ dateTime(o.internal_due_at) }})</div>
-          <div class="text-xs text-slate-500">Livraison {{ date(o.delivery.scheduled_date || o.created_at) }} · créée {{ dateTime(o.created_at) }}</div>
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-xs text-slate-500">Livraison {{ date(o.delivery.scheduled_date || o.created_at) }} · créée {{ dateTime(o.created_at) }}</div>
+            <button v-if="canEditOrder(o, auth)" type="button" class="tap shrink-0 inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium" @click.stop="editing = o"><Icone nom="modifier" taille="petite" />Modifier</button>
+          </div>
         </article>
       </div>
 
@@ -304,7 +315,7 @@
               <th class="p-2">Destinataire</th>
               <th class="p-2">Trajet</th>
               <th class="p-2">Statut</th>
-              <th class="p-2">Livreur</th>
+              <th class="p-2">Ramasseur / Livreur</th>
               <th class="p-2 text-right">À encaisser</th>
               <th class="p-2">Livraison · création</th>
             </tr>
@@ -319,18 +330,35 @@
               :class="['hover:bg-slate-50 cursor-pointer', highlighted === o.id ? 'bg-yellow-50' : o.awaiting_courier?.late ? 'bg-red-50/70' : '']"
               @click="open(o)"
             >
-              <td v-if="isStaff" class="p-2" @click.stop><input v-model="selected" type="checkbox" :value="o.id" :aria-label="`Sélectionner ${o.tracking_code}`"></td>
+              <!-- Case à cocher et, dessous, le crayon : toujours visibles, même quand le tableau dépasse de l'écran -->
+              <td v-if="isStaff" class="px-1 py-2" @click.stop>
+                <div class="flex flex-col items-center gap-1.5">
+                  <input v-model="selected" type="checkbox" :value="o.id" :aria-label="`Sélectionner ${o.tracking_code}`">
+                  <button
+                    v-if="canEditOrder(o, auth)" type="button" class="grid h-6 w-6 place-items-center rounded-full text-slate-600 hover:bg-slate-200"
+                    :aria-label="`Modifier la course ${o.tracking_code}`" title="Modifier la course" @click="editing = o"
+                  >
+                    <Icone nom="modifier" taille="petite" />
+                  </button>
+                </div>
+              </td>
               <td class="p-2 font-mono text-xs">
                 {{ o.tracking_code }}
+                <div v-if="o.after_cutoff" class="font-sans font-medium text-amber-800" title="Prévue aujourd'hui malgré l'heure limite"><Icone nom="heure" taille="petite" class="inline align-[-0.15em]" /> après l'heure limite</div>
                 <div v-if="o.internal_late || o.internal_risk" :class="['font-sans font-medium', o.internal_late ? 'text-red-600' : 'text-amber-700']" :title="`Délai interne : ${dateTime(o.internal_due_at)}`"><Icone :nom="o.internal_late ? 'rappel' : 'alerte'" taille="petite" class="inline align-[-0.15em]" /> {{ o.internal_late ? 'délai dépassé' : 'risque de retard' }}</div>
                 <div v-if="activityChoices.length > 1"><span :class="['rounded-full px-1.5 font-sans font-medium', activityBadge(o.activity)]">{{ activityShort(o.activity) }}</span></div>
               </td>
               <td v-if="isStaff" class="p-2">{{ o.merchant?.business_name }}</td>
               <td class="p-2">
-                <div>{{ o.recipient.name || '—' }}</div>
-                <div class="text-xs text-slate-600">{{ o.recipient.phone }}</div>
+                <QuickEdit :order="o" kind="recipient" @saved="quickSaved" @refreshed="replaceOrder" @more="editing = $event">
+                  <span class="block">{{ o.recipient.name || '—' }}</span>
+                  <span class="text-xs text-slate-600">{{ o.recipient.phone }}</span>
+                </QuickEdit>
               </td>
-              <td class="p-2 whitespace-nowrap">{{ o.pickup.zone_name }} → {{ o.delivery.zone_name }}</td>
+              <td class="p-2 whitespace-nowrap">
+                {{ o.pickup.zone_name }} →
+                <QuickEdit :order="o" kind="place" @saved="quickSaved" @refreshed="replaceOrder" @more="editing = $event">{{ o.delivery.zone_name }}</QuickEdit>
+              </td>
               <td class="p-2">
                 <OrderStatusCell :order="o" :late="isLate(o)" :carried="isCarried(o)" :late-day="deliveryDay(o)" @decide="deciding = $event" />
               </td>
@@ -340,11 +368,13 @@
               <!-- Distribution, MAD : rien à encaisser, la course passe sur la facture du mois -->
               <td class="p-2 text-right whitespace-nowrap">
                 <span v-if="o.billed_monthly" class="text-xs text-indigo-700">Facturé au mois</span>
-                <template v-else>{{ money(o.amounts.cod_amount) }}</template>
+                <QuickEdit v-else :order="o" kind="amount" @saved="quickSaved" @refreshed="replaceOrder" @more="editing = $event">{{ money(o.amounts.cod_amount) }}</QuickEdit>
               </td>
               <td class="p-2 text-xs whitespace-nowrap">
                 <!-- Jour de livraison : la date prévue, sinon le jour de création -->
-                <div class="font-medium text-slate-800">{{ date(o.delivery.scheduled_date || o.created_at) }}</div>
+                <QuickEdit :order="o" kind="date" @saved="quickSaved" @refreshed="replaceOrder" @more="editing = $event">
+                  <span class="font-medium text-slate-800">{{ date(o.delivery.scheduled_date || o.created_at) }}<template v-if="o.delivery.time_slot"> · {{ o.delivery.time_slot }}h</template></span>
+                </QuickEdit>
                 <div class="text-slate-600">créée {{ dateTime(o.created_at) }}</div>
               </td>
             </tr>
@@ -355,13 +385,42 @@
     </template>
 
     <OrderDecision :open="!!deciding" :order="deciding" :couriers="couriers" @close="deciding = null" @decided="decided" />
+    <OrderEditPanel :order="editing" @close="editing = null" @saved="editSaved" @refreshed="(o) => { replaceOrder(o); editing = orders.find((x) => x.id === o.id) ?? o }" />
+
+    <!-- Sélection : même jour, même créneau ou même lieu de livraison pour plusieurs courses -->
+    <Modal :open="bulkEditing" :title="`Modifier ${selected.length} course(s)`" @close="bulkEditing = false">
+      <form class="space-y-4" novalidate @submit.prevent="bulkEdit">
+        <p class="text-sm text-slate-600">Ne remplissez que ce qui change. Les courses parties en livraison ou terminées sont laissées telles quelles.</p>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label class="label" for="bulk-date">Jour de livraison</label>
+            <input id="bulk-date" v-model="bulkForm.delivery_scheduled_date" type="date" :min="todayIso" class="input">
+          </div>
+          <div>
+            <label class="label" for="bulk-slot">Créneau</label>
+            <select id="bulk-slot" v-model="bulkForm.delivery_time_slot" class="input">
+              <option value="">Ne pas changer</option>
+              <option :value="null">Indifférent</option>
+              <option v-for="s in TIME_SLOTS" :key="s.value" :value="s.value">{{ s.label }}</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <CommuneQuartier id="bulk-zone" v-model="bulkForm.delivery_zone_id" :zones="editZones" commune-label="Commune ou ville de livraison" @added="(z) => editZones.push(z)" />
+          <p class="mt-1 text-xs text-slate-600">Changer de lieu recalcule les frais de livraison de chaque course.</p>
+        </div>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn-secondary" :disabled="bulkSaving" @click="bulkEditing = false">Annuler</button>
+          <button type="submit" class="btn-primary" :disabled="bulkSaving || !bulkChanges">{{ bulkSaving ? 'Enregistrement…' : `Modifier ${selected.length} course(s)` }}</button>
+        </div>
+      </form>
+    </Modal>
   </div>
 </template>
 
 <script setup>
 import Icone from '../../components/ui/Icone.vue'
 import SearchSelect from '../../components/SearchSelect.vue'
-import { madSuffix } from '../../utils/mad'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import http, { apiErrorMessage } from '../../bootstrap/axios'
@@ -370,10 +429,18 @@ import BottomSheet from '../../components/mobile/BottomSheet.vue'
 import Pagination from '../../components/Pagination.vue'
 import OrderDecision from '../../components/OrderDecision.vue'
 import CourierCell from '../../components/CourierCell.vue'
+import OrderEditPanel from '../../components/orders/OrderEditPanel.vue'
+import QuickEdit from '../../components/orders/QuickEdit.vue'
+import { canEditOrder, editZones, TIME_SLOTS, useEditZones } from '../../utils/orderEdit'
+import CommuneQuartier from '../../components/CommuneQuartier.vue'
+import Modal from '../../components/Modal.vue'
 import PickupGroupsPanel from '../../components/PickupGroupsPanel.vue'
 import DeliveryDayBar from '../../components/DeliveryDayBar.vue'
 import AutoAssignBanner from '../../components/AutoAssignBanner.vue'
 import CoursesTabs from '../../components/CoursesTabs.vue'
+import AssignCourierModal from '../../components/AssignCourierModal.vue'
+import ActivityFilter from '../../components/ActivityFilter.vue'
+import { useActivityFilterStore } from '../../stores/activityFilter'
 import DayPoint from '../../components/DayPoint.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useToastStore } from '../../stores/toasts'
@@ -403,6 +470,13 @@ const initialDay = () => {
   if (q === 'all') return ''
   return /^\d{4}-\d{2}-\d{2}$/.test(q || '') ? q : todayIso
 }
+// Activité : celle de l'adresse (lien partagé), sinon le choix commun aux écrans Courses
+const activityFilter = useActivityFilterStore()
+function initialActivity() {
+  if (!auth.user || auth.user.merchant_id) return route.query.activity || ''
+  if (route.query.activity) activityFilter.set(route.query.activity)
+  return activityFilter.current
+}
 // Files de travail (limitées au jour) ; on peut y ajouter les courses prévues plus tard (ramassage en avance)
 const LATER_QUEUES = { to_pickup: 'à ramasser', by_client: 'à ramasser', to_prepare: 'à préparer', unassigned: 'à ramasser', pickup_unassigned: 'à ramasser' }
 
@@ -411,7 +485,7 @@ const pick = computed(() => (collectsOnly(myActivities(auth.user).map((a) => a.v
 const STAGES = computed(() => [
   { key: 'validation', label: 'Validation', items: [{ value: 'to_confirm', label: 'À valider', action: true }] },
   { key: 'pickup', label: pick.value, items: [
-    { value: 'pickup_unassigned', label: 'À assigner', hint: 'sans livreur', action: true },
+    { value: 'pickup_unassigned', label: 'À assigner', hint: 'sans ramasseur', action: true },
     { value: 'to_pickup', label: 'En cours', hint: 'livreur désigné' },
     // Commandes stockées à l'entrepôt : préparées au lieu d'être ramassées
     { value: 'to_prepare', label: 'À préparer', hint: 'au stock' },
@@ -451,6 +525,8 @@ const queues = [
   // Colis à rendre, pas encore sur un bon (même liste que Retours clients)
   { value: 'to_return', icon: 'retour', label: 'À retourner', extra: true },
   { value: 'to_approve', icon: 'entreprise', label: 'À approuver', extra: true },
+  // Reports et retours signalés par les livreurs, à valider avant qu'ils prennent effet
+  { value: 'to_validate', icon: 'valider', label: 'À valider (livreurs)', extra: true },
   { value: 'to_decide', label: 'À décider', extra: true },
   // Notes de suivi de l'équipe (Réglages › Motifs) ; « En attente » : celles qui retiennent la course
   { value: 'on_hold', icon: 'pause', label: 'En attente', extra: true },
@@ -486,7 +562,7 @@ const filters = reactive({
   search: route.query.search || '',
   status: '',
   merchant_id: route.query.merchant_id || '',
-  activity: route.query.activity || '',
+  activity: initialActivity(),
   billing_plan_id: route.query.billing_plan_id || '',
   courier_id: route.query.courier_id || '',
   // File « Sans livreur » : pickup, delivery ou les deux
@@ -506,10 +582,9 @@ const orders = ref([])
 const activityChoices = computed(() => (auth.user?.merchant_id
   ? ACTIVITIES.filter((a) => (auth.user.merchant?.activities || []).includes(a.value))
   : myActivities(auth.user)))
+// Client : ses activités ; équipe : choix commun aux écrans Courses (composant ActivityFilter)
 function setActivity(value) {
   filters.activity = value
-  // Cases des étapes, jours et files : compteurs de cette activité seulement
-  dispatchCounts.activity = value || null
   syncQuery()
   load(1)
 }
@@ -527,6 +602,18 @@ const AWAITING = [
   { value: 'delivery', label: 'Livraison' },
 ]
 const assigning = ref(false)
+// Assignation groupée : fenêtre de choix, zone commune des courses cochées (suggestions)
+const bulkPicking = ref(false)
+const BULK_STEP = { auto: 'ramassage ou livraison selon la course', pickup: 'ramassage', delivery: 'livraison', return: 'retour' }
+const bulkZone = computed(() => {
+  const zones = new Set(selected.value.map((id) => {
+    const o = orders.value.find((x) => x.id === id)
+    const stage = bulk.type === 'auto' ? o?.awaiting_courier?.stage || 'pickup' : bulk.type
+    return stage === 'pickup' ? o?.pickup?.zone_name : o?.delivery?.zone_name
+  }))
+  return zones.size === 1 ? [...zones][0] || '' : ''
+})
+const bulkSubtitle = computed(() => `Étape : ${BULK_STEP[bulk.type]}${bulkZone.value ? ` · zone ${bulkZone.value}` : ''}`)
 // Téléphone : panneau des filtres et nombre de filtres actifs
 const filtersOpen = ref(false)
 const activeFilters = computed(() => [filters.status, filters.merchant_id, filters.from || filters.to].filter(Boolean).length)
@@ -694,6 +781,66 @@ function replaceOrder(order) {
   dispatchCounts.fetchCounts().catch(() => {})
 }
 
+// Modification d'une course sans quitter la liste : panneau complet, ou cellule modifiée d'un clic
+const editing = ref(null)
+function editSaved(order) {
+  editing.value = null
+  replaceOrder(order)
+  toasts.success(`Course ${order.tracking_code} modifiée.`)
+}
+// Modification rapide : « Annuler » remet les anciennes valeurs pendant quelques secondes
+function quickSaved(order, before) {
+  replaceOrder(order)
+  toasts.success(`Course ${order.tracking_code} modifiée.`, {
+    timeout: 8000,
+    action: {
+      label: 'Annuler',
+      run: async () => {
+        try {
+          const { data } = await http.patch(`/orders/${order.id}`, before)
+          replaceOrder(data.data)
+          toasts.push(`Modification de ${order.tracking_code} annulée.`)
+        } catch (e) {
+          toasts.error(apiErrorMessage(e))
+        }
+      },
+    },
+  })
+}
+
+// Sélection : même jour, même créneau ou même lieu de livraison pour toutes les courses cochées
+const bulkEditing = ref(false)
+const bulkSaving = ref(false)
+const bulkForm = reactive({ delivery_scheduled_date: '', delivery_time_slot: '', delivery_zone_id: null })
+const bulkChanges = computed(() => !!bulkForm.delivery_scheduled_date || bulkForm.delivery_time_slot !== '' || bulkForm.delivery_zone_id !== null)
+function openBulkEdit() {
+  Object.assign(bulkForm, { delivery_scheduled_date: '', delivery_time_slot: '', delivery_zone_id: null })
+  useEditZones()
+  bulkEditing.value = true
+}
+async function bulkEdit() {
+  const payload = { order_ids: selected.value }
+  if (bulkForm.delivery_scheduled_date) payload.delivery_scheduled_date = bulkForm.delivery_scheduled_date
+  if (bulkForm.delivery_time_slot !== '') payload.delivery_time_slot = bulkForm.delivery_time_slot
+  if (bulkForm.delivery_zone_id !== null) payload.delivery_zone_id = bulkForm.delivery_zone_id
+  bulkSaving.value = true
+  try {
+    const { data } = await http.post('/orders/bulk-edit', payload)
+    if (data.data.updated.length) toasts.success(`${data.data.updated.length} course(s) modifiée(s).`)
+    Object.entries(data.data.errors).forEach(([id, message]) => {
+      const code = orders.value.find((o) => o.id === Number(id))?.tracking_code || id
+      toasts.error(`${code} : ${message}`)
+    })
+    bulkEditing.value = false
+    selected.value = []
+    await load(meta.value?.current_page || 1)
+  } catch (e) {
+    toasts.error(apiErrorMessage(e))
+  } finally {
+    bulkSaving.value = false
+  }
+}
+
 // Suite à donner à un colis non livré
 const deciding = ref(null)
 function decided(order) {
@@ -790,7 +937,7 @@ watch(() => route.query.search, (value) => {
 })
 
 // Ailleurs (menu, tableau de bord) : compteurs généraux seulement
-onUnmounted(() => { dispatchCounts.day = null; dispatchCounts.activity = null })
+onUnmounted(() => { dispatchCounts.day = null })
 
 // Rafraîchissement temps réel
 watch(orderListChanges, async () => {
@@ -801,7 +948,6 @@ watch(orderListChanges, async () => {
 
 onMounted(async () => {
   dispatchCounts.day = filters.day || null
-  dispatchCounts.activity = filters.activity || null
   await load()
   if (isStaff.value) {
     const empty = { data: { data: [] } }

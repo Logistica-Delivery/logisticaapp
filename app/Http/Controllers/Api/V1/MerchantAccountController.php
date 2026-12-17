@@ -29,7 +29,8 @@ class MerchantAccountController extends Controller
         $actor = $request->user();
         abort_unless($this->canView($actor, $merchant), 403);
 
-        $users = User::query()->where('merchant_id', $merchant->id)->with(['roles', 'departments:id'])->orderBy('name')->get();
+        // Comptes supprimés (archivés) : plus dans la fiche du client
+        $users = User::query()->where('merchant_id', $merchant->id)->whereNull('archived_at')->with(['roles', 'departments:id'])->orderBy('name')->get();
 
         return response()->json([
             'data' => $users->map(fn (User $u) => $this->row($u))->values(),

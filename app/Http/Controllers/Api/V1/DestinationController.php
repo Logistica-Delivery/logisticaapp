@@ -16,6 +16,7 @@ use App\Services\Destinations\DestinationImporter;
 use App\Services\Destinations\DestinationLocations;
 use App\Services\Destinations\DestinationPhones;
 use App\Services\Destinations\Destinations;
+use App\Services\Destinations\DestinationSectors;
 use App\Services\Destinations\DestinationSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,6 +34,7 @@ class DestinationController extends Controller
         private readonly Destinations $destinations,
         private readonly DestinationLocations $locations,
         private readonly DestinationSettings $settings,
+        private readonly DestinationSectors $sectors,
     ) {}
 
     /** Suggestions pendant la saisie d'une course (équipe ; clients si l'administrateur le permet) */
@@ -55,6 +57,7 @@ class DestinationController extends Controller
             'search' => ['nullable', 'string', 'max:100'],
             'filtre' => ['nullable', Rule::in(['all', 'check', 'no_location', 'located', 'conflict', 'pending', 'no_zone'])],
             'zone_id' => ['nullable', 'integer'],
+            'secteur' => ['nullable', 'string', 'max:255'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);
         $companyId = $request->user()->company_id;
@@ -73,6 +76,7 @@ class DestinationController extends Controller
             ->tap(fn ($q) => $filters($q, $data['filtre'] ?? null))
             // Une commune : elle et ses quartiers
             ->when($data['zone_id'] ?? null, fn ($q, $z) => $q->whereIn('zone_id', Zone::query()->where('id', $z)->orWhere('parent_id', $z)->pluck('id')))
+            ->when($data['secteur'] ?? null, fn ($q, $sector) => $q->where('sector', $sector))
             ->where(function ($q) use ($words) {
                 foreach ($words as $word) {
                     $q->where('search', 'like', '%'.$word.'%');
@@ -101,7 +105,8 @@ class DestinationController extends Controller
     public function store(Request $request): JsonResponse
     {
         $this->authorizeStaff($request);
-        $destination = Destination::create([...$this->validated($request), 'company_id' => $request->user()->company_id, 'source' => 'staff', 'created_by' => $request->user()->id]);
+        $data = $this->withSector($request, $this->validated($request));
+        $destination = Destination::create([...$data, 'company_id' => $request->user()->company_id, 'source' => 'staff', 'created_by' => $request->user()->id]);
 
         return DestinationResource::make($destination->load('zone:id,name'))->response()->setStatusCode(201);
     }
@@ -110,7 +115,7 @@ class DestinationController extends Controller
     public function update(Request $request, Destination $destination): DestinationResource
     {
         $this->authorizeStaff($request);
-        $destination->update($this->validated($request, true));
+        $destination->update($this->withSector($request, $this->validated($request, true), $destination));
 
         return DestinationResource::make($destination->fresh()->load(['zone:id,name', 'locator:id,name', 'locations.user:id,name']));
     }
@@ -177,14 +182,33 @@ class DestinationController extends Controller
             'location_id' => ['nullable', 'integer'],
             'lat' => ['required_without:location_id', 'nullable', 'numeric', 'between:-90,90'],
             'lng' => ['required_without:location_id', 'nullable', 'numeric', 'between:-180,180'],
+            'accuracy' => ['nullable', 'integer', 'min:0', 'max:100000'],
             'clear_conflict' => ['sometimes', 'boolean'],
         ]);
         if ($request->boolean('clear_conflict') && empty($data['location_id']) && empty($data['lat'])) {
             $destination->update(['location_conflict' => false]);
         } else {
             $point = isset($data['location_id']) ? DestinationLocation::where('destination_id', $destination->id)->findOrFail($data['location_id']) : null;
-            $this->locations->confirm($destination, $request->user(), (float) ($point->lat ?? $data['lat']), (float) ($point->lng ?? $data['lng']), $point?->accuracy, null, true);
+            $this->locations->confirm($destination, $request->user(), (float) ($point->lat ?? $data['lat']), (float) ($point->lng ?? $data['lng']), $point ? $point->accuracy : ($data['accuracy'] ?? null), null, true);
         }
+
+        return DestinationResource::make($destination->fresh()->load(['zone:id,name', 'locator:id,name', 'locations.user:id,name']));
+    }
+
+    /** Position retirée par l'équipe (fausse) : la destination repasse « sans position », l'historique reste */
+    public function unlocate(Request $request, Destination $destination): DestinationResource
+    {
+        $this->authorizeStaff($request);
+        $this->locations->clear($destination);
+
+        return DestinationResource::make($destination->fresh()->load(['zone:id,name', 'locator:id,name', 'locations.user:id,name']));
+    }
+
+    /** Position relevée fausse, retirée de l'historique : la position actuelle ne change pas */
+    public function forgetLocation(Request $request, Destination $destination, int $location): DestinationResource
+    {
+        $this->authorizeStaff($request);
+        $this->locations->forget($destination, DestinationLocation::where('destination_id', $destination->id)->findOrFail($location));
 
         return DestinationResource::make($destination->fresh()->load(['zone:id,name', 'locator:id,name', 'locations.user:id,name']));
     }
@@ -230,6 +254,7 @@ class DestinationController extends Controller
             'district' => [$sometimes, 'nullable', 'string', 'max:120'],
             'address' => [$sometimes, 'nullable', 'string', 'max:2000'],
             'landmark' => [$sometimes, 'nullable', 'string', 'max:255'],
+            'instructions' => [$sometimes, 'nullable', 'string', 'max:2000'],
             'phone' => [$sometimes, 'nullable', 'string', 'max:30'],
             'phone2' => [$sometimes, 'nullable', 'string', 'max:30'],
             'phone3' => [$sometimes, 'nullable', 'string', 'max:30'],
@@ -252,6 +277,27 @@ class DestinationController extends Controller
                 $data['district'] = $zone->name;
             }
         }
+
+        return $data;
+    }
+
+    /**
+     * Secteur choisi dans la liste (écrit comme dans la liste), ou nouveau (« Autre… ») : ajouté à la liste.
+     * Un ancien secteur saisi à la main, laissé tel quel sur la fiche, n'entre pas dans la liste.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function withSector(Request $request, array $data, ?Destination $destination = null): array
+    {
+        if (! filled($data['sector'] ?? null)) {
+            return $data;
+        }
+        $data['sector'] = DestinationSectors::clean($data['sector']);
+        if ($destination !== null && $data['sector'] === $destination->sector) {
+            return $data;
+        }
+        $data['sector'] = $this->sectors->add($request->user()->company, $data['sector']);
 
         return $data;
     }

@@ -13,6 +13,7 @@ use App\Models\Courier;
 use App\Models\IncidentReason;
 use App\Models\Merchant;
 use App\Models\Order;
+use App\Models\OrderProposal;
 use App\Services\Orders\AwaitingCourier;
 use App\Services\Orders\OrderService;
 use App\Services\Orders\PickupGroups;
@@ -43,7 +44,7 @@ class OrderController extends Controller
             'status' => ['nullable', 'array'],
             'status.*' => [Rule::enum(OrderStatus::class)],
             // File d'attente du dispatch : à valider, à ramasser, à livrer, à retourner
-            'queue' => ['nullable', Rule::in(['to_confirm', 'to_approve', 'on_hold', 'follow_up', 'to_pickup', 'to_reschedule', 'to_prepare', 'to_deliver', 'unassigned', 'pickup_unassigned', 'delivery_unassigned', 'delivery_assigned', 'on_the_way', 'delivered', 'to_decide', 'scheduled', 'to_return', 'incidents', 'failed', 'code_to_verify', 'internal_late', 'untreated', 'untreated_picked', 'picked_late'])],
+            'queue' => ['nullable', Rule::in(['to_confirm', 'to_approve', 'to_validate', 'on_hold', 'follow_up', 'to_pickup', 'to_reschedule', 'to_prepare', 'to_deliver', 'unassigned', 'pickup_unassigned', 'delivery_unassigned', 'delivery_assigned', 'on_the_way', 'delivered', 'to_decide', 'scheduled', 'to_return', 'incidents', 'failed', 'code_to_verify', 'internal_late', 'untreated', 'untreated_picked', 'picked_late'])],
             // Courses non traitées : celles qui n'ont pas de livreur
             'without_courier' => ['nullable', 'boolean'],
             // Courses non traitées : livreur de la livraison, à défaut du ramassage
@@ -229,6 +230,9 @@ class OrderController extends Controller
                 'untreated' => $exceptions['untreated'],
                 'to_reschedule' => $toReschedule,
             ],
+            // Choix de l'activité (écrans Courses) : courses du jour par activité, toute l'entreprise
+            'activities_today' => Order::query()->ofDay(today()->toDateString())
+                ->toBase()->selectRaw('activity, COUNT(*) AS n')->groupBy('activity')->pluck('n', 'activity')->map(fn ($n) => (int) $n)->all(),
             // Tableau de bord : en attente d'un livreur, par étape
             'waiting' => $awaiting->summary($company),
             // Heure limite du jour : passée ou non, et courses encore sans livreur
@@ -269,7 +273,7 @@ class OrderController extends Controller
     private const DAY_QUEUES = ['to_confirm', 'failed'];
 
     /** Cas à régler comptés toutes dates : la page Courses ne montre leur onglet ou leur carte que s'il y en a */
-    private const EXCEPTION_QUEUES = ['untreated', 'untreated_picked', 'picked_late', 'to_approve', 'to_return', 'failed', 'to_decide', 'incidents', 'scheduled', 'on_hold', 'follow_up', 'code_to_verify', 'internal_late', 'to_prepare'];
+    private const EXCEPTION_QUEUES = ['untreated', 'untreated_picked', 'picked_late', 'to_approve', 'to_validate', 'to_return', 'failed', 'to_decide', 'incidents', 'scheduled', 'on_hold', 'follow_up', 'code_to_verify', 'internal_late', 'to_prepare'];
 
     /** Files de travail : limitées au jour choisi (les jours passés sont dans « Courses non traitées ») */
     private const WORK_QUEUES = ['to_pickup', 'to_prepare', 'to_deliver', 'unassigned', 'pickup_unassigned', 'delivery_unassigned', 'delivery_assigned', 'on_the_way', 'delivered'];
@@ -301,23 +305,67 @@ class OrderController extends Controller
         $merchant = Merchant::findOrFail($user->merchant_id ?? $data['merchant_id']);
 
         $source = $user->merchant_id !== null ? 'dashboard' : 'admin';
-        $order = $this->orders->create($user, $merchant, $data, $source);
+        // Plusieurs types d'envoi remis ensemble : une course par type en distribution
+        $orders = $this->orders->createShipments($user, $merchant, $data, $source);
 
-        return OrderResource::make($this->loadDetail($order))->response()->setStatusCode(201);
+        return OrderResource::make($this->loadDetail($orders[0]))
+            ->additional(['group' => count($orders) > 1 ? self::groupSummary($orders) : []])
+            ->response()->setStatusCode(201);
     }
 
     public function show(Order $order): OrderResource
     {
         Gate::authorize('view', $order);
 
-        return OrderResource::make($this->loadDetail($order));
+        // Distribution : les autres courses de la même saisie (chèques, plis, colis remis ensemble)
+        $group = $order->shipment_group === null ? [] : self::groupSummary(
+            Order::query()->where('shipment_group', $order->shipment_group)->orderBy('id')->get(['id', 'tracking_code', 'shipment_type', 'shipment_quantity', 'status'])->all()
+        );
+
+        return OrderResource::make($this->loadDetail($order))->additional(['group' => $group]);
+    }
+
+    /**
+     * @param  list<Order>  $orders
+     * @return list<array<string, mixed>>
+     */
+    private static function groupSummary(array $orders): array
+    {
+        return array_map(fn (Order $o) => [
+            'id' => $o->id,
+            'tracking_code' => $o->tracking_code,
+            'shipment_type' => $o->shipment_type?->value,
+            'shipment_type_label' => $o->shipment_type?->label(),
+            'shipment_quantity' => (int) ($o->shipment_quantity ?? 1),
+            'status' => $o->status->value,
+            'status_label' => $o->status->label(),
+        ], $orders);
     }
 
     public function update(UpdateOrderRequest $request, Order $order): OrderResource
     {
-        $order = $this->orders->update($request->user(), $order, $request->validated());
+        $order = $this->orders->update($request->user(), $order, $request->safe()->except('expected'), (array) $request->input('expected', []));
 
         return OrderResource::make($this->loadDetail($order));
+    }
+
+    /**
+     * Aperçu d'une modification : nouveau prix et nouveau montant à encaisser, sans rien enregistrer.
+     */
+    public function previewUpdate(UpdateOrderRequest $request, Order $order): JsonResponse
+    {
+        $before = ['total_fees' => $order->totalFees(), 'cod_amount' => (int) $order->cod_amount, 'billing_amount' => $order->billing_amount];
+        $after = $this->orders->previewUpdate($request->user(), $order, $request->safe()->except('expected'));
+
+        return response()->json(['data' => [
+            'before' => $before,
+            'after' => [
+                'total_fees' => $after->totalFees(),
+                'cod_amount' => (int) $after->cod_amount,
+                'billing_amount' => $after->billing_amount,
+                'billing_label' => $after->billing_plan_id ? ($after->pricing_details['billing']['label'] ?? null) : null,
+            ],
+        ]]);
     }
 
     public static function loadDetailRelations(Request $request): array
@@ -335,6 +383,8 @@ class OrderController extends Controller
                 ->with(['incidentReason', 'attachments'])
                 ->orderBy('id'),
             'assignments' => fn ($q) => $q->with(['courier.user', 'assignedBy'])->orderBy('id'),
+            'pendingProposal' => fn ($q) => $q->with(['proposer', 'reason', 'event']),
+            'instructionEvents' => fn ($q) => $q->with('incidentReason'),
             // Le client ne voit que les frais qui lui sont facturés
             'expenses' => fn ($q) => $q->when($isMerchant, fn ($q) => $q->where('billed_to', 'merchant'))
                 ->with('courier.user')->orderBy('id'),
@@ -354,6 +404,8 @@ class OrderController extends Controller
             // Les demandes d'agents pas encore validées par leur chef de service ne sont pas encore à valider ici
             'to_confirm' => $query->where('status', OrderStatus::Pending)->where(fn ($q) => $q->whereNull('approval_requested_at')->orWhereNotNull('approved_at')),
             'to_approve' => $query->where('status', OrderStatus::Pending)->whereNotNull('approval_requested_at')->whereNull('approved_at'),
+            // Reports et retours signalés par les livreurs, à valider par l'équipe ou le client
+            'to_validate' => $query->whereHas('proposals', fn ($q) => $q->where('status', OrderProposal::PENDING)),
             // Mises en attente par une note de suivi de l'équipe
             'on_hold' => $query->whereIn('follow_up_reason_id', IncidentReason::query()->where('holds', true)->select('id')),
             'follow_up' => $query->whereNotNull('follow_up_reason_id'),

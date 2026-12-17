@@ -16,16 +16,23 @@ class IncidentReason extends Model
 
     /** Familles des motifs (regroupement à l'écran du livreur) */
     public const FAMILIES = [
-        'unavailable' => 'Indisponible',
-        'postponed' => 'Report',
-        'address' => 'Adresse, contact',
+        'info' => 'Consigne du destinataire (la course continue)',
+        'postponed' => 'Autre date (report)',
+        'unavailable' => 'Destinataire injoignable ou absent',
+        'address' => 'Adresse, téléphone',
         'documents' => 'Documents',
-        'recipient' => 'Destinataire',
+        'recipient' => 'Refus, annulation, litige',
         'pickup' => 'Ramassage',
         'other' => 'Autre',
     ];
 
     public const PHOTO = ['off', 'optional', 'required'];
+
+    /** status : échec, report ou retour (la course change de statut) ; note : simple information, la course continue */
+    public const EFFECTS = ['status', 'note'];
+
+    /** Ce que le livreur saisit : delivery_time (heure de livraison demandée, affichée partout) ou time (une heure) */
+    public const ASKS = ['delivery_time', 'time'];
 
     /** Effet sur la fiche de l'annuaire */
     public const DESTINATION_EFFECTS = ['inactive', 'check_name', 'check_address', 'check_phone'];
@@ -45,6 +52,10 @@ class IncidentReason extends Model
         'destination_effect',
         'holds',
         'visible_to_client',
+        'effect',
+        'needs_validation',
+        'asks',
+        'note_hint',
         'is_active',
         'sort_order',
     ];
@@ -59,6 +70,7 @@ class IncidentReason extends Model
             'triggers_return' => 'boolean',
             'holds' => 'boolean',
             'visible_to_client' => 'boolean',
+            'needs_validation' => 'boolean',
             'is_active' => 'boolean',
         ];
     }
@@ -67,6 +79,18 @@ class IncidentReason extends Model
     {
         return $query->where('is_active', true)
             ->where(fn ($q) => $q->whereNull('company_id')->orWhere('company_id', $companyId));
+    }
+
+    /** Simple information : rien ne change sur la course */
+    public function isNote(): bool
+    {
+        return $this->effect === 'note';
+    }
+
+    /** Report ou retour du livreur à faire valider (équipe ou client) avant qu'il prenne effet */
+    public function validates(): bool
+    {
+        return $this->needs_validation && ! $this->isNote() && ($this->requires_date || $this->triggers_return);
     }
 
     public function appliesTo(string $stage): bool

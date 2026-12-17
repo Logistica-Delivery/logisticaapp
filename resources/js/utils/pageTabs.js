@@ -4,6 +4,8 @@ import { ACTIVITY_TABS } from './courierActivity'
 export const FLEET_TABS = [
   { to: '/admin/vehicules', label: 'Véhicules', icon: 'vehicule', permission: 'fleet.manage' },
   { to: '/admin/atelier', label: 'Atelier', icon: 'atelier', permission: ['repairs.manage', 'repairs.purchases'] },
+  // Pièces, consommables, équipements des livreurs, téléphones (moyens généraux)
+  { to: '/admin/magasin', label: 'Magasin', icon: 'magasin', permission: 'supplies.manage' },
 ]
 
 // Courses : une entrée du menu, quatre cartes en haut de chaque page (composant CoursesTabs)

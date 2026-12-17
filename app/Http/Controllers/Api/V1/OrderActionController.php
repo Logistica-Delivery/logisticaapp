@@ -11,6 +11,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\V1\TransitionOrderRequest;
 use App\Http\Resources\V1\OrderResource;
 use App\Models\Courier;
+use App\Models\IncidentReason;
 use App\Models\Order;
 use App\Models\OrderAttachment;
 use App\Services\Orders\Cancellations;
@@ -25,6 +26,7 @@ use App\Services\Photos\DocumentPhoto;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -251,6 +253,47 @@ class OrderActionController extends Controller
     }
 
     /**
+     * Sélection de la liste : même jour de livraison, même créneau ou même lieu de livraison pour plusieurs courses.
+     * Chaque course suit les règles de la modification (refusée une à une si elle est partie ou terminée).
+     */
+    public function bulkEdit(Request $request): JsonResponse
+    {
+        Gate::authorize('dispatch', Order::class);
+
+        $zone = Rule::exists('zones', 'id')->where('company_id', $request->user()->company_id)->where('is_active', true);
+        $data = $request->validate([
+            'order_ids' => ['required', 'array', 'min:1', 'max:200'],
+            'order_ids.*' => ['integer', 'distinct'],
+            'delivery_scheduled_date' => ['sometimes', 'required', 'date', 'after_or_equal:today'],
+            'delivery_time_slot' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'delivery_zone_id' => ['sometimes', 'required', 'integer', $zone],
+        ], [], ['delivery_scheduled_date' => 'jour de livraison', 'delivery_zone_id' => 'lieu de livraison']);
+
+        $changes = Arr::except($data, 'order_ids');
+        if ($changes === []) {
+            throw new BusinessRuleException('Indiquez ce qui change : le jour, le créneau ou le lieu de livraison.', 'order_ids');
+        }
+        if (isset($changes['delivery_scheduled_date'])) {
+            $changes['delivery_scheduled_date'] = Carbon::parse($changes['delivery_scheduled_date'])->toDateString();
+        }
+
+        $result = ['updated' => [], 'errors' => []];
+        foreach (Order::whereIn('id', $data['order_ids'])->orderBy('id')->get() as $order) {
+            try {
+                $this->orders->update($request->user(), $order, $changes);
+                $result['updated'][] = $order->id;
+            } catch (BusinessRuleException|AuthorizationException $e) {
+                $result['errors'][$order->id] = $e->getMessage();
+            }
+        }
+        foreach (array_diff($data['order_ids'], $result['updated'], array_keys($result['errors'])) as $missing) {
+            $result['errors'][$missing] = 'Course introuvable.';
+        }
+
+        return response()->json(['data' => $result]);
+    }
+
+    /**
      * Courses non traitées : nouvelle date de livraison pour plusieurs courses d'un coup (le livreur pourra les faire
      * ce jour-là). Les courses déjà parties en livraison ou terminées sont refusées une à une.
      */
@@ -315,19 +358,42 @@ class OrderActionController extends Controller
         Gate::authorize('addNote', $order);
 
         $data = $request->validate([
-            'note' => ['required', 'string', 'max:2000'],
+            'note' => ['required_without:incident_reason_id', 'nullable', 'string', 'max:2000'],
+            // Événement de la liste (« Le client demande un créneau »…) : simple information, la course continue
+            'incident_reason_id' => ['nullable', 'integer'],
+            // Heure donnée par le client (« 17:30 ») : heure de livraison ou heure de rappel selon l'événement
+            'time' => ['nullable', 'date_format:H:i'],
             'visible_to_merchant' => ['sometimes', 'boolean'],
             'lat' => ['nullable', 'numeric', 'between:-90,90'],
             'lng' => ['nullable', 'numeric', 'between:-180,180'],
-        ]);
+        ], [], ['incident_reason_id' => 'événement']);
+
+        $reason = null;
+        if (isset($data['incident_reason_id'])) {
+            $reason = IncidentReason::availableTo($order->company_id)->find($data['incident_reason_id']);
+            if ($reason === null || ! $reason->isNote() || ! $reason->forActivity($order->activity)) {
+                throw new BusinessRuleException('Cet événement ne se signale pas comme une note : utilisez « Signaler » sur la course.', 'incident_reason_id');
+            }
+            if ($reason->requires_note && blank($data['note'] ?? null)) {
+                throw new BusinessRuleException("« {$reason->label} » : ".($reason->note_hint ? mb_strtolower($reason->note_hint).' à préciser.' : 'précisez dans la note.'), 'note');
+            }
+            if ($reason->asks === 'delivery_time' && blank($data['time'] ?? null)) {
+                throw new BusinessRuleException("« {$reason->label} » : indiquez l'heure.", 'time');
+            }
+
+            $this->orders->addInformation($request->user(), $order, $reason, $data['note'] ?? null, $data['time'] ?? null, $data['lat'] ?? null, $data['lng'] ?? null);
+
+            return response()->json(['message' => 'Information envoyée.'], 201);
+        }
 
         $this->orders->addNote(
             $request->user(),
             $order,
-            $data['note'],
-            $data['visible_to_merchant'] ?? true,
+            filled($data['note'] ?? null) ? $data['note'] : null,
+            $reason ? (bool) $reason->visible_to_client : ($data['visible_to_merchant'] ?? true),
             $data['lat'] ?? null,
             $data['lng'] ?? null,
+            $reason,
         );
 
         return response()->json(['message' => 'Note ajoutée.'], 201);

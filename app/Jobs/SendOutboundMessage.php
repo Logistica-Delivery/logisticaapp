@@ -14,6 +14,7 @@ use App\Services\Messaging\Gateways\LogWhatsAppGateway;
 use App\Services\Messaging\Gateways\SmsGateway;
 use App\Services\Messaging\Gateways\WahaClient;
 use App\Services\Messaging\Gateways\WhatsAppGateway;
+use App\Services\Messaging\MessagesWhatsApp;
 use App\Services\Messaging\MessagingException;
 use App\Services\Messaging\Messenger;
 use App\Services\Push\WebPush;
@@ -74,6 +75,9 @@ class SendOutboundMessage implements ShouldQueue
                 // Simulation imposée (préproduction) : seul l'essai demandé par l'administrateur part pour de vrai
                 $message->via === 'qr' && AlertWhatsApp::simulated($message) => app(LogWhatsAppGateway::class)->sendReply(null, $message->to, $message->body),
                 $message->via === 'qr' => app(WahaClient::class)->sendText($message->to, $message->body),
+                // Messages ordinaires par QR code (connexion officielle pas branchée) : texte du modèle
+                $message->via === MessagesWhatsApp::VIA && MessagesWhatsApp::simulated($message) => app(LogWhatsAppGateway::class)->sendReply(null, $message->to, $message->body),
+                $message->via === MessagesWhatsApp::VIA => WahaClient::messages()->sendText($message->to, $message->body),
                 // Réponse dans une conversation ouverte par l'expéditeur : texte libre et boutons
                 $message->template_name === null => $whatsapp->sendReply($account, $message->to, $message->body, $message->payload['buttons'] ?? []),
                 default => $whatsapp->sendTemplate(

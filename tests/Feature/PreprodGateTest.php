@@ -50,6 +50,32 @@ class PreprodGateTest extends TestCase
         $this->withUnencryptedCookie(PreprodGate::COOKIE, 'invente')->get('/')->assertUnauthorized();
     }
 
+    public function test_the_preprod_android_app_sends_the_code_in_a_header(): void
+    {
+        // Application Android (origine https://localhost) : pas de cookie, le code dans l'en-tête
+        $this->getJson('/api/v1/branding', [PreprodGate::HEADER => 'mangue-2026', 'Origin' => 'https://localhost'])
+            ->assertOk()->assertHeader('Access-Control-Allow-Origin', 'https://localhost');
+        $this->getJson('/api/v1/branding', [PreprodGate::HEADER => 'faux'])
+            ->assertForbidden()->assertJson(['message' => 'Code d\'accès incorrect.']);
+
+        // Vérification préalable du navigateur (sans le code) : acceptée, sans données
+        $this->call('OPTIONS', '/api/v1/auth/me', [], [], [], [
+            'HTTP_ORIGIN' => 'https://localhost',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+            'HTTP_ACCESS_CONTROL_REQUEST_HEADERS' => 'authorization,x-preprod-access',
+        ])->assertNoContent()->assertHeader('Access-Control-Allow-Origin', 'https://localhost');
+        // Un OPTIONS ordinaire reste derrière le code
+        $this->call('OPTIONS', '/api/v1/auth/me', [], [], [], ['HTTP_ACCEPT' => 'application/json'])->assertForbidden();
+    }
+
+    public function test_wrong_header_codes_are_limited(): void
+    {
+        foreach (range(1, 10) as $i) {
+            $this->getJson('/api/v1/branding', [PreprodGate::HEADER => "faux-$i"])->assertForbidden();
+        }
+        $this->getJson('/api/v1/branding', [PreprodGate::HEADER => 'mangue-2026'])->assertStatus(429);
+    }
+
     public function test_the_return_address_stays_on_the_site(): void
     {
         $this->post('/'.PreprodGate::PATH, ['code' => 'mangue-2026', 'retour' => '//pirate.example/x'])->assertRedirect('/');

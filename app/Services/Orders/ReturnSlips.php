@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Services\Messaging\Messenger;
 use App\Services\Photos\DocumentPhoto;
 use App\Support\SignatureImage;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -24,9 +25,10 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
- * Bons de retour : les colis d'un client à lui rendre partent ensemble avec
- * un livreur ; à la remise, le client signe (ou le livreur photographie la
- * remise) et toutes les courses passent « Retourné » d'un coup.
+ * Retours aux clients : les colis d'un client à lui rendre sont confiés ensemble à un livreur (missions de retour),
+ * avec ou sans bon de retour imprimé (au choix de l'agence). La remise se fait chez le client en une fois : par le
+ * QR code du livreur, confirmé par le client (ReturnHandovers) ; sans confirmation demandée par l'entreprise,
+ * le client signe le bon (ou le livreur photographie la remise).
  */
 class ReturnSlips
 {
@@ -45,17 +47,64 @@ class ReturnSlips
      *
      * @return Collection<int, Order>
      */
-    public function candidates(?int $merchantId = null): Collection
+    public function candidates(?int $merchantId = null, ?string $activity = null): Collection
     {
         return Order::query()
             ->toGiveBack()
             ->when($merchantId, fn ($q) => $q->where('merchant_id', $merchantId))
+            ->when($activity, fn ($q) => $q->where('activity', $activity))
             ->with(['merchant', 'deliveryZone:id,name', 'lastIncidentReason:id,label', 'holder.user', 'returnCourier.user'])
             ->orderBy('merchant_id')->orderBy('id')
             ->get();
     }
 
     /**
+     * Colis confiés à un livreur pour le retour (ou en route vers le client), sur un bon ou non.
+     */
+    public function assignedQuery(): Builder
+    {
+        return Order::query()->where('orders.return_requested', true)
+            ->whereNull('orders.pickup_hub_id')
+            ->whereIn('orders.status', OrderStatus::values([OrderStatus::ReturnAssigned, OrderStatus::Returning]));
+    }
+
+    /**
+     * L'agence confie à un livreur les colis à rendre d'un client, sans bon de retour : une mission de retour pour
+     * chacun. Le livreur les rapporte ensemble et les remet en une fois.
+     *
+     * @param  list<int>  $orderIds
+     * @return int colis confiés
+     */
+    public function assign(User $actor, Merchant $merchant, Courier $courier, array $orderIds): int
+    {
+        $orderIds = array_values(array_unique($orderIds));
+
+        return DB::transaction(function () use ($actor, $merchant, $courier, $orderIds) {
+            $orders = Order::query()->whereIn('id', $orderIds)->where('merchant_id', $merchant->id)->lockForUpdate()->with('holder.user')->get();
+
+            if ($orders->count() !== count($orderIds)) {
+                throw new BusinessRuleException('Certains colis sont introuvables ou n\'appartiennent pas à ce client.', 'order_ids');
+            }
+
+            foreach ($orders as $order) {
+                $this->assertReturnable($order, $courier);
+            }
+
+            foreach ($orders as $order) {
+                if (! $order->return_requested) {
+                    $order->markForReturn(ReturnCause::Company);
+                    $order->save();
+                }
+                $this->dispatcher->assign($actor, $order, AssignmentType::Return, $courier);
+            }
+
+            return $orders->count();
+        });
+    }
+
+    /**
+     * Bon de retour (au choix de l'agence) : mêmes missions de retour, plus un bon imprimable et le client prévenu.
+     *
      * @param  list<int>  $orderIds
      */
     public function create(User $actor, Merchant $merchant, Courier $courier, array $orderIds, ?string $notes = null): ReturnSlip
@@ -121,6 +170,11 @@ class ReturnSlips
 
         if ($actor->courier?->id !== $slip->courier_id) {
             throw new BusinessRuleException('Ce bon de retour est confié à un autre livreur.', 'status');
+        }
+
+        // Confirmation du client exigée : la remise se fait par le QR code, jamais par la seule signature du bon
+        if ($slip->company?->return_confirmation) {
+            throw new BusinessRuleException('Faites confirmer la remise par le client : touchez « Remettre au client ».', 'status');
         }
 
         $signatureData = $this->decodeSignature($signature);
@@ -226,7 +280,7 @@ class ReturnSlips
         // Le colis doit être au dépôt ou déjà chez le livreur du bon
         if ($order->held_by_courier_id !== null && $order->held_by_courier_id !== $courier->id) {
             $holder = $order->holder?->user?->name ?? 'un autre livreur';
-            throw new BusinessRuleException("{$order->tracking_code} est encore chez {$holder} : recevez-le d'abord au dépôt ou confiez-lui le bon.", 'order_ids');
+            throw new BusinessRuleException("{$order->tracking_code} est encore chez {$holder} : recevez-le d'abord au dépôt ou confiez-lui le retour.", 'order_ids');
         }
     }
 

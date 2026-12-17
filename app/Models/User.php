@@ -64,6 +64,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'last_login_at' => 'datetime',
+            'archived_at' => 'datetime',
             'setup_seen_at' => 'datetime',
             'guide_videos_hidden_at' => 'datetime',
             'guide_videos_watched' => 'array',

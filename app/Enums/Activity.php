@@ -34,6 +34,16 @@ enum Activity: string
         };
     }
 
+    /** Lettre en tête du numéro de course (E-000427) : une seule, pour ne pas confondre avec les factures */
+    public function orderLetter(): string
+    {
+        return match ($this) {
+            self::Ecommerce => 'E',
+            self::Distribution => 'D',
+            self::Mad => 'M',
+        };
+    }
+
     /** Activités facturées au mois (formules) */
     public function isBilled(): bool
     {

@@ -11,7 +11,7 @@ use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
 /**
- * WhatsApp des alertes déconnecté depuis quelques minutes : cloche et e-mail des administrateurs,
+ * Numéro relié par QR code (alertes ou messages ordinaires) déconnecté depuis quelques minutes : cloche et e-mail des administrateurs,
  * avec le lien vers WhatsApp › Connexion pour scanner à nouveau le QR code.
  */
 class AlertWhatsAppDisconnected extends Notification implements ShouldQueue
@@ -35,10 +35,13 @@ class AlertWhatsAppDisconnected extends Notification implements ShouldQueue
      */
     public function toArray(object $notifiable): array
     {
+        $messages = $this->session->line === WhatsAppQrSession::MESSAGES;
+
         return [
             'kind' => 'whatsapp_qr',
-            'title' => 'WhatsApp des alertes déconnecté',
-            'body' => 'Les alertes ne partent plus par ce numéro'.($this->session->phone ? " ({$this->session->phone})" : '')
+            'title' => $messages ? 'WhatsApp par QR code déconnecté' : 'WhatsApp des alertes déconnecté',
+            'body' => ($messages ? 'Les messages aux clients et aux destinataires ne partent plus par ce numéro' : 'Les alertes ne partent plus par ce numéro')
+                .($this->session->phone ? " ({$this->session->phone})" : '')
                 .'. Ouvrez WhatsApp › Connexion et scannez à nouveau le QR code avec le téléphone.',
             'href' => self::HREF,
         ];
@@ -57,7 +60,9 @@ class AlertWhatsAppDisconnected extends Notification implements ShouldQueue
         return (new MailMessage)
             ->subject($data['title'])
             ->line($data['body'])
-            ->line('En attendant, les alertes restent visibles dans la cloche de l\'application.')
+            ->line($this->session->line === WhatsAppQrSession::MESSAGES
+                ? 'En attendant, les messages sont seulement inscrits dans la page Messages (ou partent par SMS si le repli est activé).'
+                : 'En attendant, les alertes restent visibles dans la cloche de l\'application.')
             ->action('Scanner le QR code', $company ? $company->url(self::HREF) : url(self::HREF));
     }
 }

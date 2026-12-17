@@ -10,14 +10,31 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
 /**
- * WAHA (conteneur « whatsapp-qr ») : session WhatsApp Web reliée par QR code.
- * Une seule session (« default ») : celle du WhatsApp des alertes de l'entreprise.
+ * WAHA : session WhatsApp Web reliée par QR code. Une seule session (« default ») par conteneur :
+ * « whatsapp-qr » pour les alertes des administrateurs (messaging.qr), « whatsapp-qr-messages »
+ * pour les messages ordinaires (messaging.qr_messages).
  */
 class WahaClient
 {
+    /**
+     * @param  string  $config  clé de configuration du conteneur (messaging.qr ou messaging.qr_messages)
+     */
+    public function __construct(private readonly string $config = 'messaging.qr') {}
+
+    public static function messages(): self
+    {
+        return new self('messaging.qr_messages');
+    }
+
+    /** WhatsApp des alertes installé sur le serveur */
     public static function available(): bool
     {
-        return filled(config('messaging.qr.api_key')) && filled(config('messaging.qr.url'));
+        return (new self)->configured();
+    }
+
+    public function configured(): bool
+    {
+        return filled($this->option('api_key')) && filled($this->option('url'));
     }
 
     /**
@@ -92,15 +109,25 @@ class WahaClient
         return 'qr-'.(is_array($id) ? ($id['_serialized'] ?? $id['id'] ?? '') : (string) $id);
     }
 
+    private function option(string $key, mixed $default = null): mixed
+    {
+        return config($this->config.'.'.$key, $default);
+    }
+
+    private function label(): string
+    {
+        return (string) $this->option('label', 'WhatsApp des alertes');
+    }
+
     private function session(): string
     {
-        return (string) config('messaging.qr.session', 'default');
+        return (string) $this->option('session', 'default');
     }
 
     private function client(): PendingRequest
     {
-        return Http::baseUrl(rtrim((string) config('messaging.qr.url'), '/'))
-            ->withHeaders(['X-Api-Key' => (string) config('messaging.qr.api_key')])
+        return Http::baseUrl(rtrim((string) $this->option('url'), '/'))
+            ->withHeaders(['X-Api-Key' => (string) $this->option('api_key')])
             ->acceptJson()
             ->connectTimeout(5)
             ->timeout(20);
@@ -113,14 +140,14 @@ class WahaClient
      */
     private function call(Closure $request, bool $allowMissing = false): Response
     {
-        if (! self::available()) {
-            throw new MessagingException('WhatsApp des alertes non installé sur le serveur (WHATSAPP_QR_API_KEY).');
+        if (! $this->configured()) {
+            throw new MessagingException($this->label().' non installé sur le serveur (WHATSAPP_QR_API_KEY).');
         }
 
         try {
             $response = $request();
         } catch (ConnectionException) {
-            throw new MessagingException('Service WhatsApp des alertes injoignable.', retryable: true);
+            throw new MessagingException('Service '.$this->label().' injoignable.', retryable: true);
         }
 
         if ($response->successful() || ($allowMissing && $response->status() === 404)) {
@@ -132,7 +159,7 @@ class WahaClient
         $notWorking = $response->status() === 422 || str_contains($detail, 'WORKING') || str_contains($detail, 'not found');
 
         throw new MessagingException(
-            $notWorking ? 'WhatsApp des alertes déconnecté : scannez à nouveau le QR code.' : 'WhatsApp des alertes : '.mb_substr(trim($detail), 0, 200),
+            $notWorking ? $this->label().' déconnecté : scannez à nouveau le QR code.' : $this->label().' : '.mb_substr(trim($detail), 0, 200),
             retryable: $response->serverError() && ! $notWorking,
             providerCode: (string) $response->status(),
         );

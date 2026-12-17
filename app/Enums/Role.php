@@ -14,7 +14,7 @@ enum Role: string
     case Cashier = 'cashier';
     case HubAgent = 'hub_agent';
     case Courier = 'courier';
-    // Responsable du parc : véhicules, atelier (pannes, mécaniciens), plus tard magasin de pièces et retenues
+    // Responsable du parc : véhicules, atelier (pannes, mécaniciens), magasin (pièces et moyens généraux)
     case FleetManager = 'fleet_manager';
     // Mécanicien : application /mecanicien, reçoit et traite les pannes
     case Mechanic = 'mechanic';
@@ -110,6 +110,7 @@ enum Role: string
                 Permission::FleetManage,
                 Permission::FieldEventsManage,
                 Permission::RepairsManage,
+                Permission::SuppliesManage,
             ],
             // Ses droits viennent de son espace (/mecanicien) : rien dans l'espace équipe
             self::Mechanic => [],

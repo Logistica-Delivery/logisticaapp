@@ -3,6 +3,7 @@
 use App\Enums\ApiScope;
 use App\Http\Controllers\Api\Connect\ConnectController;
 use App\Http\Controllers\Api\Connect\PublicConnectController;
+use App\Http\Controllers\Api\CourierAppUploadController;
 use App\Http\Controllers\Api\CspReportController;
 use App\Http\Controllers\Api\PublicV1\PublicAccountController;
 use App\Http\Controllers\Api\PublicV1\PublicApiController;
@@ -19,6 +20,7 @@ use App\Http\Controllers\Api\V1\ClientReportController;
 use App\Http\Controllers\Api\V1\ClientSpaceController;
 use App\Http\Controllers\Api\V1\ClientSupplementController;
 use App\Http\Controllers\Api\V1\CompanyController;
+use App\Http\Controllers\Api\V1\ContractDocumentController;
 use App\Http\Controllers\Api\V1\CourierActivityController;
 use App\Http\Controllers\Api\V1\CourierAvailabilityController;
 use App\Http\Controllers\Api\V1\CourierController;
@@ -35,6 +37,8 @@ use App\Http\Controllers\Api\V1\DeliveryDayController;
 use App\Http\Controllers\Api\V1\DepartmentController;
 use App\Http\Controllers\Api\V1\DepartmentSlipController;
 use App\Http\Controllers\Api\V1\DestinationController;
+use App\Http\Controllers\Api\V1\DestinationSectorController;
+use App\Http\Controllers\Api\V1\DischargeSlipController;
 use App\Http\Controllers\Api\V1\FieldEventController;
 use App\Http\Controllers\Api\V1\FieldReportController;
 use App\Http\Controllers\Api\V1\FinanceController;
@@ -62,6 +66,7 @@ use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\OrderDraftController;
 use App\Http\Controllers\Api\V1\OrderExpenseController;
 use App\Http\Controllers\Api\V1\OrderImportController;
+use App\Http\Controllers\Api\V1\OrderProposalController;
 use App\Http\Controllers\Api\V1\ParcelController;
 use App\Http\Controllers\Api\V1\PasswordController;
 use App\Http\Controllers\Api\V1\PasswordResetController;
@@ -91,6 +96,7 @@ use App\Http\Controllers\Api\V1\StatisticsController;
 use App\Http\Controllers\Api\V1\StatsIntegrationController;
 use App\Http\Controllers\Api\V1\StockMovementController;
 use App\Http\Controllers\Api\V1\StorageContractController;
+use App\Http\Controllers\Api\V1\SupplyController;
 use App\Http\Controllers\Api\V1\TrackingController;
 use App\Http\Controllers\Api\V1\UserController;
 use App\Http\Controllers\Api\V1\VehicleController;
@@ -111,6 +117,9 @@ Route::prefix('webhooks')->name('webhooks.')->group(function () {
 
 // Reprise depuis l'ancienne application (Laravel 5.8) : paquets envoyés par son bouton, avec la clé de reprise
 Route::post('legacy-import', [LegacyImportController::class, 'receive'])->middleware('throttle:120,1')->name('legacy-import.receive');
+
+// Application Android des livreurs : APK envoyé par GitHub après compilation (clé d'envoi)
+Route::post('internal/courier-app', [CourierAppUploadController::class, 'store'])->middleware('throttle:10,1')->name('courier-app.upload');
 
 // API publique des marchands (clé API, quota par clé) : contrat documenté dans public/docs/openapi.yaml
 Route::prefix('public/v1')->name('public.')->middleware(['api.key', 'throttle:public-api'])->controller(PublicApiController::class)->group(function () {
@@ -253,6 +262,8 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('users/summary', [UserController::class, 'summary'])->name('users.summary');
         Route::post('users/{user}/logout', [UserController::class, 'logout'])->name('users.logout');
         Route::get('users/{user}/history', [UserController::class, 'history'])->name('users.history');
+        // Suppression d'un compte : aperçu (définitive ou archivage, ce qui l'empêche) avant DELETE users/{user}
+        Route::get('users/{user}/removal', [UserController::class, 'removal'])->name('users.removal');
         Route::post('users/{user}/invitation', [InvitationController::class, 'store'])->middleware('throttle:20,1')->name('users.invitation');
         Route::apiResource('users', UserController::class);
 
@@ -321,6 +332,11 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::post('alert-whatsapp/connect', [AlertWhatsAppController::class, 'connect'])->middleware('throttle:10,1')->name('alert-whatsapp.connect');
             Route::post('alert-whatsapp/test', [AlertWhatsAppController::class, 'test'])->middleware('throttle:5,1')->name('alert-whatsapp.test');
             Route::delete('alert-whatsapp', [AlertWhatsAppController::class, 'destroy'])->middleware('throttle:10,1')->name('alert-whatsapp.destroy');
+            // Messages ordinaires par QR code (connexion officielle pas branchée)
+            Route::get('qr-whatsapp', [AlertWhatsAppController::class, 'show'])->defaults('line', 'messages')->middleware('throttle:120,1')->name('qr-whatsapp.show');
+            Route::post('qr-whatsapp/connect', [AlertWhatsAppController::class, 'connect'])->defaults('line', 'messages')->middleware('throttle:10,1')->name('qr-whatsapp.connect');
+            Route::post('qr-whatsapp/test', [AlertWhatsAppController::class, 'test'])->defaults('line', 'messages')->middleware('throttle:5,1')->name('qr-whatsapp.test');
+            Route::delete('qr-whatsapp', [AlertWhatsAppController::class, 'destroy'])->defaults('line', 'messages')->middleware('throttle:10,1')->name('qr-whatsapp.destroy');
         });
 
         // Remontées terrain des livreurs (notes, problèmes) : consultation et suivi par le dispatch
@@ -395,14 +411,36 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::post('{purchase}/decide', 'decidePurchase')->name('decide');
         });
 
+        // Magasin : pièces, consommables, équipements (moyens généraux)
+        Route::middleware('can:supplies.manage')->prefix('supplies')->name('supplies.')->controller(SupplyController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('/', 'store')->name('store');
+            Route::get('movements', 'movements')->name('movements');
+            Route::get('holders', 'holders')->name('holders');
+            Route::get('movements/{supplyMovement}/receipt', 'receipt')->name('movements.receipt');
+            Route::patch('{supplyItem}', 'update')->name('update');
+            Route::post('{supplyItem}/movements', 'move')->name('move');
+            Route::post('{supplyItem}/handover', 'handOver')->name('handover');
+            Route::post('{supplyItem}/return', 'takeBack')->name('return');
+        });
+
         // Bons de retour groupés par marchand (droits vérifiés dans le contrôleur)
         Route::get('return-slips', [ReturnSlipController::class, 'index'])->name('return-slips.index');
         Route::get('return-slips/count', [ReturnSlipController::class, 'count'])->name('return-slips.count');
+        // Confier à un livreur les colis à rendre d'un client, sans bon (la remise se fait par QR code)
+        Route::post('return-slips/assign', [ReturnSlipController::class, 'assign'])->name('return-slips.assign');
         Route::post('return-slips', [ReturnSlipController::class, 'store'])->name('return-slips.store');
         Route::get('return-slips/{returnSlip}', [ReturnSlipController::class, 'show'])->name('return-slips.show');
         Route::post('return-slips/{returnSlip}/hand-over', [ReturnSlipController::class, 'handOver'])->middleware('throttle:30,1')->name('return-slips.hand-over');
         Route::post('return-slips/{returnSlip}/cancel', [ReturnSlipController::class, 'cancel'])->name('return-slips.cancel');
         Route::get('return-slips/{returnSlip}/proof/{kind}', [ReturnSlipController::class, 'proof'])->whereIn('kind', ['signature', 'photo', 'photo-original'])->name('return-slips.proof');
+        // Décharges signées à rendre aux clients (distribution, MAD), sur un bon de remise (droits vérifiés dans le contrôleur)
+        Route::get('discharge-slips', [DischargeSlipController::class, 'index'])->name('discharge-slips.index');
+        Route::post('discharge-slips', [DischargeSlipController::class, 'store'])->name('discharge-slips.store');
+        Route::get('discharge-slips/{dischargeSlip}', [DischargeSlipController::class, 'show'])->name('discharge-slips.show');
+        Route::post('discharge-slips/{dischargeSlip}/hand-over', [DischargeSlipController::class, 'handOver'])->middleware('throttle:30,1')->name('discharge-slips.hand-over');
+        Route::post('discharge-slips/{dischargeSlip}/cancel', [DischargeSlipController::class, 'cancel'])->name('discharge-slips.cancel');
+        Route::get('discharge-slips/{dischargeSlip}/proof/{kind}', [DischargeSlipController::class, 'proof'])->whereIn('kind', ['signature', 'photo'])->name('discharge-slips.proof');
         // Remises au client confirmées par lui : bandeau du client, remises à vérifier par l'agence (droits vérifiés dans le contrôleur)
         Route::get('return-handovers/mine', [ReturnHandoverController::class, 'mine'])->name('return-handovers.mine');
         Route::get('return-handovers/review', [ReturnHandoverController::class, 'review'])->name('return-handovers.review');
@@ -452,6 +490,13 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::delete('departments/{department}', 'destroy')->name('departments.destroy');
         });
         // Annuaire des destinations (partagé par tous les clients)
+        // Secteurs d'activité de l'annuaire (noms dans le corps : accents, virgules, barres obliques)
+        Route::controller(DestinationSectorController::class)->group(function () {
+            Route::get('destination-sectors', 'index')->name('destination-sectors.index');
+            Route::post('destination-sectors', 'store')->name('destination-sectors.store');
+            Route::post('destination-sectors/rename', 'rename')->name('destination-sectors.rename');
+            Route::post('destination-sectors/remove', 'destroy')->name('destination-sectors.destroy');
+        });
         Route::controller(DestinationController::class)->group(function () {
             Route::get('destinations/suggest', 'suggest')->middleware('throttle:120,1')->name('destinations.suggest');
             Route::post('destinations/import', 'import')->middleware('throttle:10,1')->name('destinations.import');
@@ -462,6 +507,8 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::delete('destinations/{destination}', 'destroy')->name('destinations.destroy');
             Route::post('destinations/{destination}/merge', 'merge')->name('destinations.merge');
             Route::post('destinations/{destination}/location', 'locate')->name('destinations.locate');
+            Route::delete('destinations/{destination}/location', 'unlocate')->name('destinations.unlocate');
+            Route::delete('destinations/{destination}/locations/{location}', 'forgetLocation')->name('destinations.locations.destroy');
             Route::post('orders/{order}/locate', 'locateOrder')->middleware('throttle:30,1')->name('orders.locate');
         });
         Route::controller(DepartmentSlipController::class)->group(function () {
@@ -568,6 +615,8 @@ Route::prefix('v1')->name('v1.')->group(function () {
         // Courses non traitées : nouvelle date ou annulation de plusieurs courses
         Route::post('orders/bulk-reschedule', [OrderActionController::class, 'bulkReschedule'])->name('orders.bulk-reschedule');
         Route::post('orders/bulk-cancel', [OrderActionController::class, 'bulkCancel'])->name('orders.bulk-cancel');
+        // Sélection de la liste : même jour, même créneau ou même lieu de livraison
+        Route::post('orders/bulk-edit', [OrderActionController::class, 'bulkEdit'])->name('orders.bulk-edit');
         // Avant la ressource : « counts » n'est pas un identifiant de course
         Route::get('orders/counts', [OrderController::class, 'counts'])->name('orders.counts');
         // Courses non traitées (jour dépassé, plus dans la règle de l'activité) regroupées par date, livreur ou client
@@ -583,10 +632,14 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::post('orders/parse-message', [OrderDraftController::class, 'parse'])->middleware('throttle:30,1')->name('orders.parse-message');
         Route::get('orders/duplicates', [OrderDraftController::class, 'duplicates'])->name('orders.duplicates');
         Route::apiResource('orders', OrderController::class)->except('destroy');
+        Route::post('orders/{order}/edit-preview', [OrderController::class, 'previewUpdate'])->middleware('throttle:120,1')->name('orders.edit-preview');
         Route::post('orders/{order}/status', [OrderActionController::class, 'transition'])->name('orders.transition');
         Route::post('orders/{order}/assign', [OrderActionController::class, 'assign'])->name('orders.assign');
         Route::post('orders/{order}/unassign', [OrderActionController::class, 'unassign'])->name('orders.unassign');
         Route::post('orders/{order}/decision', [OrderActionController::class, 'decide'])->name('orders.decision');
+        // Report ou retour signalé par le livreur, à valider par l'équipe ou le client
+        Route::post('orders/{order}/proposal/approve', [OrderProposalController::class, 'approve'])->name('orders.proposal.approve');
+        Route::post('orders/{order}/proposal/reject', [OrderProposalController::class, 'reject'])->name('orders.proposal.reject');
         Route::post('orders/{order}/approval', [OrderActionController::class, 'approval'])->name('orders.approval');
         Route::post('orders/{order}/follow-up', [OrderActionController::class, 'followUp'])->name('orders.follow-up');
         Route::post('orders/{order}/renew', [OrderActionController::class, 'renew'])->name('orders.renew');
@@ -634,6 +687,13 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::post('merchants/{merchant}/billing-plans', [BillingPlanController::class, 'store'])->name('merchants.billing-plans.store');
         Route::patch('billing-plans/{billingPlan}', [BillingPlanController::class, 'update'])->name('billing-plans.update');
         Route::delete('billing-plans/{billingPlan}', [BillingPlanController::class, 'destroy'])->name('billing-plans.destroy');
+        // Papiers des contrats (contrat signé, avenant…) : distribution et MAD, stockage, location de véhicule
+        Route::controller(ContractDocumentController::class)->group(function () {
+            Route::get('contracts/{type}/{id}/documents', 'index')->whereIn('type', ['billing_plan', 'storage', 'lease'])->whereNumber('id')->name('contracts.documents.index');
+            Route::post('contracts/{type}/{id}/documents', 'store')->whereIn('type', ['billing_plan', 'storage', 'lease'])->whereNumber('id')->middleware('throttle:30,1')->name('contracts.documents.store');
+            Route::get('contract-documents/{document}/file', 'file')->name('contract-documents.file');
+            Route::delete('contract-documents/{document}', 'destroy')->name('contract-documents.destroy');
+        });
         // Parcours des livreurs en MAD (routine du matin avant d'arriver chez le client) : équipe et client
         Route::controller(RoutineController::class)->group(function () {
             Route::get('routines/contracts', 'contracts')->name('routines.contracts');
@@ -795,6 +855,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::patch('status', [MechanicController::class, 'status'])->name('status');
             Route::get('vehicles', [MechanicController::class, 'vehicles'])->name('vehicles');
             Route::get('vehicles/{vehicle}', [MechanicController::class, 'vehicle'])->name('vehicles.show');
+            Route::get('supplies', [MechanicController::class, 'supplies'])->name('supplies');
             Route::controller(MechanicRepairController::class)->prefix('repairs/{repair}')->name('repairs.')->group(function () {
                 Route::get('/', 'show')->name('show');
                 Route::post('accept', 'accept')->name('accept');
@@ -832,6 +893,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('messages', [CourierMessageController::class, 'mine'])->name('messages');
             Route::post('messages/{message}/ack', [CourierMessageController::class, 'acknowledge'])->name('messages.ack');
             Route::get('return-slips', [ReturnSlipController::class, 'mine'])->name('return-slips');
+            Route::get('discharge-slips', [DischargeSlipController::class, 'mine'])->name('discharge-slips');
             // Remise au client : QR code à lui faire scanner, remise de secours
             Route::post('return-handovers', [ReturnHandoverController::class, 'start'])->middleware('throttle:30,1')->name('return-handovers.start');
             Route::get('return-handovers/{returnHandover}', [ReturnHandoverController::class, 'show'])->name('return-handovers.show');

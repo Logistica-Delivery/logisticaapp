@@ -4,25 +4,28 @@ namespace App\Console\Commands;
 
 use App\Models\WhatsAppQrSession;
 use App\Services\Messaging\AlertWhatsApp;
-use App\Services\Messaging\Gateways\WahaClient;
+use App\Services\Messaging\MessagesWhatsApp;
 use Illuminate\Console\Command;
 
 class WatchAlertWhatsApp extends Command
 {
     protected $signature = 'whatsapp-qr:watch';
 
-    protected $description = 'WhatsApp des alertes (QR code) : état relu, session relancée, administrateurs prévenus d\'une déconnexion';
+    protected $description = 'Numéros WhatsApp reliés par QR code (alertes, messages) : état relu, session relancée, administrateurs prévenus d\'une déconnexion';
 
-    public function handle(AlertWhatsApp $alerts): int
+    public function handle(AlertWhatsApp $alerts, MessagesWhatsApp $messages): int
     {
-        if (! WahaClient::available()) {
-            return self::SUCCESS;
-        }
+        foreach ([$alerts, $messages] as $line) {
+            if (! $line->available()) {
+                continue;
+            }
 
-        WhatsAppQrSession::withoutGlobalScopes()
-            ->where(fn ($q) => $q->whereNotNull('connected_at')->orWhereNotNull('disconnected_at'))
-            ->pluck('company_id')
-            ->each(fn (int $companyId) => $alerts->watch($companyId));
+            WhatsAppQrSession::withoutGlobalScopes()
+                ->where('line', $line->line())
+                ->where(fn ($q) => $q->whereNotNull('connected_at')->orWhereNotNull('disconnected_at'))
+                ->pluck('company_id')
+                ->each(fn (int $companyId) => $line->watch($companyId));
+        }
 
         return self::SUCCESS;
     }

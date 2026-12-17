@@ -2,9 +2,25 @@
   <form v-if="repair" class="space-y-5" @submit.prevent="save">
     <p class="text-sm text-slate-600">Réparation {{ time(repair.started_at || repair.arrived_at) }} → maintenant · {{ duration(repair.started_at || repair.arrived_at) }}</p>
 
-    <!-- Pièces utilisées -->
+    <!-- Pièces de sa dotation (magasin) -->
+    <section v-if="supplies.length" class="space-y-2">
+      <p class="m-label">Pièces de ma dotation</p>
+      <div class="m-card divide-y">
+        <div v-for="s in supplies" :key="s.item_id" class="flex items-center gap-3 p-3">
+          <div class="min-w-0 flex-1">
+            <p class="font-semibold">{{ s.name }}</p>
+            <p class="text-sm text-slate-600">{{ s.quantity }} {{ s.unit }} avec vous<span v-if="s.unit_cost"> · {{ money(s.unit_cost) }} l'unité</span></p>
+          </div>
+          <button type="button" class="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-100 text-xl font-bold text-slate-700 disabled:opacity-40" :disabled="!used[s.item_id]" :aria-label="`Retirer un : ${s.name}`" @click="used[s.item_id]--">−</button>
+          <span class="w-6 text-center text-lg font-bold tabular-nums" :aria-label="`Quantité utilisée : ${s.name}`">{{ used[s.item_id] || 0 }}</span>
+          <button type="button" class="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-100 text-xl font-bold text-slate-700 disabled:opacity-40" :disabled="(used[s.item_id] || 0) >= s.quantity" :aria-label="`Ajouter un : ${s.name}`" @click="used[s.item_id] = (used[s.item_id] || 0) + 1">＋</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Autres pièces (hors magasin) -->
     <section class="space-y-2">
-      <p class="m-label">Pièces utilisées</p>
+      <p class="m-label">{{ supplies.length ? 'Autres pièces' : 'Pièces utilisées' }}</p>
       <div v-for="(line, i) in form.parts" :key="i" class="m-card space-y-2 p-3">
         <div class="flex gap-2">
           <input v-model="line.label" class="m-input flex-1 py-2.5" maxlength="120" placeholder="Pièce" :aria-label="`Pièce ${i + 1}`">
@@ -16,7 +32,7 @@
         </div>
       </div>
       <button type="button" class="m-btn-secondary py-3" @click="form.parts.push({ label: '', quantity: 1, unit_price: null })">＋ Ajouter une pièce</button>
-      <p class="text-xs text-slate-600">Le magasin de pièces arrive bientôt : en attendant, indiquez le prix de chaque pièce.</p>
+      <p class="text-xs text-slate-600">Pour une pièce qui ne vient pas de votre dotation : indiquez son prix.</p>
     </section>
 
     <!-- Achats sur place accordés -->
@@ -99,6 +115,8 @@ const toasts = useToastStore()
 const repair = ref(null)
 const error = ref('')
 const busy = ref(false)
+const supplies = ref([])
+const used = reactive({})
 const form = reactive({ parts: [{ label: '', quantity: 1, unit_price: null }], odometer: null, cause: '', remark: '', garage: '', garage_amount: null, courier_can_resume: true })
 const paid = reactive({})
 const receipts = reactive({})
@@ -106,7 +124,8 @@ const receipts = reactive({})
 const approved = computed(() => (repair.value?.purchases || []).filter((p) => p.status === 'approved'))
 const pending = computed(() => (repair.value?.purchases || []).filter((p) => p.status === 'pending'))
 const overLimit = computed(() => approved.value.some((p) => Number(paid[p.id]) > p.max_amount))
-const total = computed(() => form.parts.reduce((sum, l) => sum + (l.label ? (Number(l.quantity) || 1) * (Number(l.unit_price) || 0) : 0), 0)
+const total = computed(() => supplies.value.reduce((sum, s) => sum + (used[s.item_id] || 0) * s.unit_cost, 0)
+  + form.parts.reduce((sum, l) => sum + (l.label ? (Number(l.quantity) || 1) * (Number(l.unit_price) || 0) : 0), 0)
   + approved.value.reduce((sum, p) => sum + (Number(paid[p.id]) || 0), 0)
   + (repair.value?.decision === 'towed' ? Number(form.garage_amount) || 0 : 0))
 
@@ -114,6 +133,8 @@ onMounted(async () => {
   try {
     await loadMechanicSetup()
     repair.value = (await http.get(`/mechanic/repairs/${route.params.id}`)).data.data
+    // Sa dotation : sans réseau, la clôture reste possible avec les pièces saisies à la main
+    supplies.value = (await http.get('/mechanic/supplies').catch(() => null))?.data.data ?? []
   } catch (e) {
     error.value = apiErrorMessage(e, 'Panne introuvable.')
   }
@@ -128,6 +149,10 @@ async function save() {
       data.append(`parts[${i}][label]`, l.label.trim())
       data.append(`parts[${i}][quantity]`, l.quantity || 1)
       data.append(`parts[${i}][unit_price]`, l.unit_price || 0)
+    })
+    supplies.value.filter((s) => used[s.item_id] > 0).forEach((s, i) => {
+      data.append(`supplies[${i}][item_id]`, s.item_id)
+      data.append(`supplies[${i}][quantity]`, used[s.item_id])
     })
     approved.value.forEach((p) => {
       if (paid[p.id] !== undefined && paid[p.id] !== '' && paid[p.id] !== null) data.append(`purchases[${p.id}]`, paid[p.id])

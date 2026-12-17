@@ -13,6 +13,10 @@
 
     <div class="flex flex-wrap items-center gap-2">
       <input v-model="search" class="input w-full sm:w-72" placeholder="Nom, sigle, quartier, numéro…" @input="debounced">
+      <select v-model="sector" class="input w-full sm:w-56" aria-label="Secteur d'activité" @change="load()">
+        <option value="">Tous les secteurs</option>
+        <option v-for="n in sectors" :key="n" :value="n">{{ n }}</option>
+      </select>
       <button
         v-for="f in FILTERS" :key="f.value" type="button"
         :class="['rounded-full px-3 py-1 text-sm', filter === f.value ? 'bg-slate-900 text-white' : 'bg-white ring-1 ring-slate-300']"
@@ -55,7 +59,7 @@
     </div>
     <Pagination v-if="meta.last_page > 1" :meta="meta" @change="load" />
 
-    <DestinationModal :open="modalOpen" :destination="editing" :zones="zones" @close="modalOpen = false" @saved="saved" />
+    <DestinationModal :open="modalOpen" :destination="editing" :zones="zones" :sectors="sectors" @close="modalOpen = false" @saved="saved" />
     <DestinationImport :open="importOpen" @close="importOpen = false" @imported="importOpen = false; load()" />
   </div>
 </template>
@@ -82,6 +86,8 @@ const search = ref('')
 const filter = ref(FILTERS.some((f) => f.value === route.query.filtre) ? route.query.filtre : 'all')
 const loading = ref(false)
 const zones = ref([])
+const sectors = ref([])
+const sector = ref('')
 const modalOpen = ref(false)
 const editing = ref(null)
 const importOpen = ref(false)
@@ -89,7 +95,7 @@ const importOpen = ref(false)
 async function load(page = 1) {
   loading.value = true
   try {
-    const { data } = await http.get('/destinations', { params: { search: search.value || undefined, filtre: filter.value, page } })
+    const { data } = await http.get('/destinations', { params: { search: search.value || undefined, filtre: filter.value, secteur: sector.value || undefined, page } })
     rows.value = data.data
     counts.value = data.counts
     meta.value = data.meta
@@ -107,14 +113,20 @@ function edit(d) {
 async function open(d) {
   edit((await http.get(`/destinations/${d.id}`)).data.data)
 }
+async function loadSectors() {
+  sectors.value = (await http.get('/destination-sectors')).data.data.sectors.map((x) => x.name)
+}
 function saved(d, stay = false) {
   if (stay && d) editing.value = d
   else modalOpen.value = false
   load(meta.value.current_page)
+  // Un nouveau secteur (« Autre… ») a pu être ajouté
+  if (d?.sector && !sectors.value.includes(d.sector)) loadSectors()
 }
 
 onMounted(async () => {
   load()
+  loadSectors()
   zones.value = (await http.get('/zones')).data.data
   if (route.query.id) open({ id: route.query.id })
 })

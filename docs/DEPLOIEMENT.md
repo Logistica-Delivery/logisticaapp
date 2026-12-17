@@ -56,7 +56,7 @@ Le script :
 
 1. crée le fichier `.env` de production (mots de passe de la base, clés du temps réel et des notifications
    générés une seule fois) ;
-2. construit les images et démarre les conteneurs ; les migrations s'appliquent au démarrage ;
+2. construit les images, applique les migrations puis démarre les conteneurs ;
 3. demande le **nom de l'entreprise** et le **premier administrateur** (nom, téléphone, mot de passe) ;
 4. active les modules Apache `proxy`, `proxy_http`, `proxy_wstunnel` et `headers` (sans effet sur les
    autres sites), obtient le certificat HTTPS et ajoute le site `app.logisticadelivery.com` ;
@@ -161,9 +161,17 @@ bash deploy/update.sh
 
 Étapes : récupère la dernière version de `main`, construit les nouvelles images pendant que le site reste en
 ligne, **sauvegarde la base** (`/var/backups/<projet>/…_avant-<version>.sql.gz`, les 10 dernières gardées),
-redémarre les conteneurs (quelques secondes ; migrations comprises), puis **vérifie que le site répond**
+applique les migrations (le site reste en ligne), bascule sur la nouvelle version, puis **vérifie que le site répond**
 (`/up` contrôle aussi la base et Redis). Si une étape échoue, elle s'arrête et le dit. Les images sont nommées
 d'après la version ; les 3 précédentes restent sur le serveur pour le retour arrière.
+
+**Coupure pendant la bascule : une fraction de seconde.** Le site est basculé seul, un conteneur à la fois
+(PHP-FPM, puis Nginx) ; les files d'attente, le temps réel et les tâches planifiées redémarrent ensuite, sans effet
+sur le site. Le journal indique « version … en ligne en … s ». Pendant ce court instant, l'interface réessaie seule
+les lectures en échec ; un enregistrement envoyé à ce moment-là affiche une erreur et peut être renvoyé.
+
+Les migrations tournent avec la nouvelle version pendant que l'ancienne sert encore les visites : elles doivent
+rester compatibles avec la version précédente (ajouter avant de retirer).
 
 ### Revenir en arrière
 
@@ -446,6 +454,24 @@ demande pas de nouveau scan.
   reste déconnectée plus de 10 minutes.
 - Envois espacés de quelques secondes et plafonnés à 30 par heure ; pas de SMS de repli.
 - Dépannage : `docker compose logs --tail=50 whatsapp-qr`.
+
+### Messages ordinaires par QR code
+
+Sans connexion officielle (Meta), les messages automatiques aux clients et aux destinataires peuvent partir
+d'un autre numéro relié par QR code, dans **WhatsApp › Connexion** (carte « Connexion par QR code »). Le texte
+des modèles part tel quel, sans approbation de Meta. Dès que la connexion officielle est branchée, elle reprend
+la main. La session est tenue par un second conteneur, `whatsapp-qr-messages` (WAHA gratuit : une session par
+conteneur), avec la même clé `WHATSAPP_QR_API_KEY` ; elle est gardée dans le volume `whatsapp-qr-messages`.
+
+- Prendre un numéro réservé à ces envois automatiques : ni un numéro personnel, ni celui de l'entreprise, ni
+  celui des alertes des administrateurs.
+- Les réponses envoyées à ce numéro ne sont pas lues par l'application (commandes et reports par WhatsApp :
+  connexion officielle seulement).
+- Envois espacés de quelques secondes et plafonnés (`WHATSAPP_QR_MESSAGES_MAX_PER_HOUR`, 120 par défaut) ;
+  au-delà, le SMS de repli prend le relais s'il est activé. Préproduction (`WHATSAPP_DRIVER=log`) : envois
+  simulés, sauf l'essai.
+- Même surveillance que le WhatsApp des alertes (relance, administrateurs prévenus après 10 minutes).
+- Dépannage : `docker compose logs --tail=50 whatsapp-qr-messages`.
 
 ## 8. Dépannage
 

@@ -82,6 +82,7 @@ class ShopController extends Controller
 
         return response()->json(['data' => [
             'tracking_code' => $order->tracking_code,
+            'tracking_key' => $order->trackingKey(),
             'total' => $order->cod_amount,
             'description' => $order->description,
         ]], 201);

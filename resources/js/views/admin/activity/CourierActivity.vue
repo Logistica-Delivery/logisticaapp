@@ -1,22 +1,13 @@
 <template>
   <div class="space-y-4">
     <CoursesTabs />
-    <h1 class="text-xl font-bold">Activité des livreurs</h1>
-
-    <!-- Onglets : chaque ancienne page garde son adresse sous /admin/activite -->
-    <nav class="flex gap-1 overflow-x-auto border-b border-slate-300" aria-label="Onglets de l'activité des livreurs">
-      <RouterLink
-        v-for="t in tabs"
-        :key="t.to"
-        :to="t.to"
-        :class="['whitespace-nowrap px-3 py-2.5 text-sm border-b-[3px] -mb-px', isCurrent(t) ? 'border-[var(--admin-color,#1f2937)] font-bold text-slate-900' : 'border-transparent text-slate-700 hover:text-slate-900']"
-        :aria-current="isCurrent(t) ? 'page' : undefined"
-      >
-        {{ t.label }}
-        <span v-if="t.badge" :class="['ml-1 rounded-full px-1.5 text-xs font-semibold text-white', t.tone === 'orange' ? 'bg-orange-600' : 'bg-red-600']">{{ t.badge > 99 ? '99+' : t.badge }}</span>
-      </RouterLink>
-    </nav>
-
+    <div class="space-y-2">
+      <h1 class="text-xl font-bold">Activité des livreurs</h1>
+      <!-- Activité commune aux écrans Courses : la liste des livreurs la suit, les écrans détaillés montrent tous les livreurs -->
+      <ActivityFilter :note="followsActivity ? 'La liste des livreurs et les cartes suivent ce choix.' : 'Cet écran montre tous les livreurs, quelle que soit l\'activité.'" />
+    </div>
+    <!-- Écrans détaillés (disponibles, pointages, colis, remontées) : retour à l'écran d'ensemble -->
+    <RouterLink v-if="!overview && auth.can('orders.dispatch')" to="/admin/activite" class="inline-block text-sm font-medium text-blue-700 hover:underline">← Activité des livreurs</RouterLink>
     <RouterView v-slot="{ Component }">
       <component :is="Component" embedded />
     </RouterView>
@@ -26,22 +17,14 @@
 <script setup>
 import { computed } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
-import { useFieldReportStore } from '../../../stores/fieldReports'
-import { useHeldParcelStore } from '../../../stores/heldParcels'
-import { useAuthStore } from '../../../stores/auth'
-import { ACTIVITY_TABS } from '../../../utils/courierActivity'
+import ActivityFilter from '../../../components/ActivityFilter.vue'
 import CoursesTabs from '../../../components/CoursesTabs.vue'
+import { useAuthStore } from '../../../stores/auth'
 
 const route = useRoute()
 const auth = useAuthStore()
-const fieldReports = useFieldReportStore()
-const heldParcels = useHeldParcelStore()
-
-// Onglets permis à ce compte (le planning et les remontées ont leur propre droit)
-const badges = computed(() => ({
-  '/admin/activite/colis': { badge: heldParcels.counts.overdue, tone: 'orange' },
-  '/admin/activite/remontees': { badge: fieldReports.badge },
-}))
-const tabs = computed(() => ACTIVITY_TABS.filter((t) => auth.can(t.permission)).map((t) => ({ ...t, ...badges.value[t.to] })))
-const isCurrent = (t) => (t.exact ? route.path === t.to || route.path === `${t.to}/` : route.path.startsWith(t.to))
+// Écran d'ensemble (liste ou carte) : pas de lien de retour
+const overview = computed(() => ['/admin/activite', '/admin/activite/', '/admin/activite/carte'].includes(route.path))
+// Liste des livreurs : le seul écran filtré par activité
+const followsActivity = computed(() => route.path === '/admin/activite' || route.path === '/admin/activite/')
 </script>

@@ -67,7 +67,8 @@ class CourierDirectoryController extends Controller
         $couriers = Courier::query()
             ->with(['user', 'zones'])
             ->withCount('activeAssignments')
-            ->whereHas('user', fn ($q) => $q
+            // Livreurs supprimés (archivés) : jamais dans l'annuaire
+            ->whereHas('user', fn ($q) => $q->whereNull('archived_at')
                 ->when($status === 'active', fn ($q) => $q->where('status', 'active'))
                 ->when($status === 'inactive', fn ($q) => $q->where('status', '!=', 'active'))
                 ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', ["%{$search}%"])
@@ -196,6 +197,8 @@ class CourierDirectoryController extends Controller
             'created_at' => $courier->created_at,
             'last_login_at' => $courier->user?->last_login_at,
             'active' => $courier->user?->status?->value === 'active',
+            // Livreur supprimé (compte anonymisé, gardé pour son historique)
+            'archived' => $courier->user?->archived_at !== null,
             'days' => $days,
             'score' => $score['score'],
             'figures' => $figures ?? [

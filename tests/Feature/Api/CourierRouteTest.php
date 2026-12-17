@@ -71,11 +71,90 @@ class CourierRouteTest extends TestCase
             ->assertJsonPath('data.stops.0.orders.0.recipient', 'C');
         $this->assertSame(['C', 'A', 'B+D', 'Inconnu'], $this->names($this->getJson('/api/v1/courier/route')->json('data')));
 
-        // Nouvelle livraison : pas encore placée, à la fin
-        $this->delivery('E', [5.3, -3.995]);
-        $route = $this->getJson('/api/v1/courier/route')->assertOk()->json('data');
-        $this->assertSame(1, $route['unplaced']);
-        $this->assertSame('E', last($this->names($route)));
+    }
+
+    public function test_new_missions_take_their_place_in_an_organised_itinerary(): void
+    {
+        // Pas encore organisé : les missions restent dans l'ordre d'arrivée
+        $this->delivery('C', [5.3, -3.973]);
+        $this->delivery('A', [5.3, -3.991]);
+        Sanctum::actingAs($this->courierA->user);
+        $route = $this->getJson('/api/v1/courier/route?lat=5.3&lng=-4.0')->assertOk()->json('data');
+        $this->assertSame(['C', 'A'], $this->names($route));
+        $this->assertFalse($route['organized']);
+        $this->assertNull($route['next']);
+        $this->assertSame(2, $route['unplaced']);
+
+        $this->postJson('/api/v1/courier/route/optimize', ['lat' => 5.3, 'lng' => -4.0])->assertOk()
+            ->assertJsonPath('data.organized', true)->assertJsonPath('data.next', 1);
+
+        // Nouvelles livraisons : entre A et C, à la même adresse que A, et une sans position (à la fin)
+        $this->delivery('B', [5.3, -3.982]);
+        $this->delivery('A2', [5.3, -3.9911]);
+        $this->delivery('Inconnu', null, ['delivery_zone_id' => $this->plateau->id]);
+        // Une express : devant tout le monde, même si elle est loin
+        $this->delivery('Express', [5.3, -3.96], ['is_express' => true]);
+
+        // La liste des missions suffit à les placer (position : la dernière connue du livreur)
+        $this->courierA->forceFill(['current_lat' => 5.3, 'current_lng' => -4.0])->save();
+        $missions = collect($this->getJson('/api/v1/courier/missions')->assertOk()->json('data'))->where('type', 'delivery')->values();
+        $this->assertSame(['Express', 'A', 'A2', 'B', 'C', 'Inconnu'], $missions->map(fn ($m) => $m['order']['recipient']['name'])->all());
+        $this->assertSame([1, 2, 2, 3, 4, 5], $missions->pluck('route_position')->all());
+
+        $route = $this->getJson('/api/v1/courier/route?lat=5.3&lng=-4.0')->assertOk()->json('data');
+        $this->assertSame(['Express', 'A+A2', 'B', 'C', 'Inconnu'], $this->names($route));
+        $this->assertSame([true, true, true, false, true], array_column($route['stops'], 'inserted'));
+        $this->assertSame(0, $route['unplaced']);
+        $this->assertFalse($route['off_route']);
+
+        // Le livreur réorganise : plus rien n'est « nouveau »
+        $route = $this->postJson('/api/v1/courier/route/optimize', ['lat' => 5.3, 'lng' => -4.0])->assertOk()->json('data');
+        $this->assertNotContains(true, array_column($route['stops'], 'inserted'));
+    }
+
+    public function test_new_stop_never_goes_before_the_stop_the_courier_is_heading_to(): void
+    {
+        $a = $this->delivery('A', [5.3, -3.991]);
+        $this->delivery('B', [5.3, -3.982]);
+        Sanctum::actingAs($this->courierA->user);
+        $this->postJson('/api/v1/courier/route/optimize', ['lat' => 5.3, 'lng' => -4.0])->assertOk();
+        OrderAssignment::where('order_id', $a->id)->update(['status' => 'in_progress']);
+
+        // Tout près du livreur, mais il est déjà en route vers A
+        $this->delivery('Devant', [5.3, -3.999]);
+        $route = $this->getJson('/api/v1/courier/route?lat=5.3&lng=-4.0')->assertOk()->json('data');
+        $this->assertSame(['A', 'Devant', 'B'], $this->names($route));
+        $this->assertSame(1, $route['next']);
+    }
+
+    public function test_reorganising_is_suggested_when_the_courier_leaves_the_order(): void
+    {
+        $orders = [];
+        foreach (['A' => -3.991, 'B' => -3.982, 'C' => -3.973, 'D' => -3.964] as $name => $lng) {
+            $orders[$name] = $this->delivery($name, [5.3, $lng]);
+        }
+        Sanctum::actingAs($this->courierA->user);
+        $this->postJson('/api/v1/courier/route/optimize', ['lat' => 5.3, 'lng' => -4.0])->assertOk();
+        $done = fn (string $name) => OrderAssignment::where('order_id', $orders[$name]->id)->update(['status' => 'completed', 'completed_at' => now()]);
+
+        // Dans l'ordre : rien à proposer
+        $this->travel(10)->minutes();
+        $done('A');
+        $this->getJson('/api/v1/courier/route')->assertOk()->assertJsonPath('data.off_route', false)->assertJsonPath('data.next', 1);
+
+        // D avant B et C : on propose de réorganiser, même après l'arrivée d'une nouvelle mission
+        $done('D');
+        $this->getJson('/api/v1/courier/route')->assertOk()->assertJsonPath('data.off_route', true);
+        $this->delivery('E', [5.3, -3.9775]);
+        $route = $this->getJson('/api/v1/courier/route?lat=5.3&lng=-3.964')->assertOk()->json('data');
+        $this->assertSame(['B', 'E', 'C'], $this->names($route));
+        $this->assertTrue($route['off_route']);
+
+        // Réorganisé depuis sa position : la proposition disparaît
+        $this->travel(1)->minutes();
+        $route = $this->postJson('/api/v1/courier/route/optimize', ['lat' => 5.3, 'lng' => -3.964])->assertOk()->json('data');
+        $this->assertSame(['C', 'E', 'B'], $this->names($route));
+        $this->assertFalse($route['off_route']);
     }
 
     public function test_express_first_and_unknown_area_placed_by_its_history(): void

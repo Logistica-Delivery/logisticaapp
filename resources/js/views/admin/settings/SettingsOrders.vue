@@ -4,7 +4,7 @@
     :intro="automation ? 'Ce qui se fait tout seul pour les livraisons : validation des courses, journée, ramassages et livraisons confiés aux livreurs, acceptation des missions.' : 'Colis à reporter, livreurs, étiquettes, photos, tableau de bord, distribution et MAD.'"
   >
     <!-- Livraison › Automatisation : le planning à côté, puis les réglages de ce qui se fait tout seul -->
-    <RouterLink v-if="automation && auth.can('planning.manage')" to="/admin/activite/planning" class="card flex items-center gap-3 p-4 hover:border-slate-400">
+    <RouterLink v-if="automation && auth.can('planning.manage')" to="/admin/planning" class="card flex items-center gap-3 p-4 hover:border-slate-400">
       <Icone nom="planning" taille="grande" />
       <span class="min-w-0 flex-1">
         <span class="block font-semibold">Planning des livreurs</span>
@@ -129,7 +129,8 @@
             <span class="block text-slate-600">
               À la remise, le livreur affiche un QR code : le client le scanne, WhatsApp s'ouvre sur votre numéro avec le message déjà écrit,
               il touche Envoyer. Sans scan, il écrit « retour » à votre numéro ou confirme dans son application. Sans téléphone : signature ou
-              photo et motif, l'agence vérifie (Courses › Retours clients). Le bon de retour signé reste possible.
+              photo et motif, l'agence vérifie (Courses › Retours clients). Les colis d'un bon de retour se remettent de la même façon.
+              Décoché : la simple étape « rendu » suffit, et le bon de retour se fait signer.
             </span>
           </span>
         </label>
@@ -159,7 +160,7 @@
         <h2 class="font-semibold">Ramassage automatique</h2>
         <p class="text-sm text-slate-600">
           Les ramassages des courses validées vont au livreur prévu par le
-          <RouterLink to="/admin/activite/planning" class="text-blue-600 underline">planning des livreurs</RouterLink>
+          <RouterLink to="/admin/planning" class="text-blue-600 underline">planning des livreurs</RouterLink>
           (ou à son remplaçant). Sans règle pour la course, rien ne change : l'équipe la confie.
         </p>
         <div class="grid sm:grid-cols-3 gap-2" role="radiogroup" aria-label="Ramassage automatique">
@@ -466,6 +467,7 @@ const DASHBOARD_CARDS = {
   invoices_to_issue: 'Factures à émettre',
   to_return: 'À retourner',
   failed: 'Échec de livraison',
+  to_validate: 'Reports et retours à valider',
   on_hold: 'En attente',
   follow_up: 'Suivi',
   to_prepare: 'À préparer',
@@ -485,6 +487,7 @@ const SCAN_PLACES = {
   receipts: 'Tickets d\'expédition, reçus de frais',
   returns: 'Remise des retours (bon signé)',
   vehicle: 'Papiers des véhicules et permis, reçus de carburant',
+  contract: 'Contrats signés (distribution, MAD, stockage, location)',
 }
 const LABEL_FIELDS = {
   cod: 'Montant à encaisser (e-commerce)',

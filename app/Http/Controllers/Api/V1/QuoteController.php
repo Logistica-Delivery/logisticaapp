@@ -42,6 +42,10 @@ class QuoteController extends Controller
             'weight_kg' => ['nullable', 'numeric', 'min:0'],
             'shipment_type' => ['nullable', Rule::enum(ShipmentType::class)],
             'shipment_quantity' => ['nullable', 'integer', 'min:1', 'max:10000'],
+            // Plusieurs types d'envoi dans la même course : une ligne de facturation par type
+            'shipment_contents' => ['nullable', 'array', 'max:3'],
+            'shipment_contents.*.type' => ['required', 'distinct', Rule::enum(ShipmentType::class)],
+            'shipment_contents.*.quantity' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'delivery_delay' => ['nullable', Rule::enum(DeliveryDelay::class)],
             'activity' => ['nullable', Rule::enum(Activity::class)],
             'billing_plan_id' => ['nullable', 'integer'],

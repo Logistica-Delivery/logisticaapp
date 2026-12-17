@@ -180,7 +180,7 @@ class Reschedules
         return collect($request->order_ids)->mapWithKeys(fn ($id, $i) => [$i + 1 => $orders[$id] ?? null])->filter();
     }
 
-    /** « 1) LV-… Awa K. (Yopougon) ; 2) … » */
+    /** « 1) E-000427 Awa K. (Yopougon) ; 2) … » */
     public function lines(RescheduleRequest $request, string $separator = ' ; '): string
     {
         return $this->pendingOrders($request)

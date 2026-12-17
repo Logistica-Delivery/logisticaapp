@@ -67,12 +67,32 @@ class OrderLifecycleTest extends TestCase
             ->assertJsonPath('data.events.0.type', 'created')
             ->assertJsonPath('data.events.0.actor_name', $this->merchantUser->name);
 
-        $this->assertMatchesRegularExpression('/^LV-[2-9A-Z]{4}-[2-9A-Z]{4}$/', $response->json('data.tracking_code'));
+        $this->assertMatchesRegularExpression('/^E-\d{6}$/', $response->json('data.tracking_code'));
         $this->assertMatchesRegularExpression('/^\d{4}$/', $response->json('data.delivery_code'));
 
         // Changer la grille ensuite ne modifie pas la course
         $this->grid->rules()->update(['price' => 9999]);
         $this->getJson('/api/v1/orders/'.$response->json('data.id'))->assertJsonPath('data.amounts.delivery_fee', 1500);
+    }
+
+    public function test_the_departure_is_the_merchant_address_by_default_and_can_be_changed(): void
+    {
+        $this->merchant->update(['pickup_address' => 'Angré 8e tranche', 'pickup_landmark' => 'Face pharmacie', 'pickup_lat' => 5.39, 'pickup_lng' => -3.98]);
+        $base = ['recipient_phone' => '07 07 07 07 07', 'delivery_zone_id' => $this->yopougon->id, 'items_amount' => 0, 'fee_payer' => 'merchant'];
+
+        // Adresse habituelle : repère et position GPS du client repris
+        $usual = $this->as($this->merchantUser)->postJson('/api/v1/orders', [...$base, 'pickup_zone_id' => $this->cocody->id, 'pickup_address' => 'Angré 8e tranche'])->assertCreated();
+        $order = Order::find($usual->json('data.id'));
+        $this->assertSame('Face pharmacie', $order->pickup_landmark);
+        $this->assertSame(5.39, $order->pickup_lat);
+
+        // Autre départ pour cette course : ni repère ni position GPS du client
+        $other = $this->postJson('/api/v1/orders', [...$base, 'delivery_zone_id' => $this->cocody->id, 'pickup_zone_id' => $this->angre->id, 'pickup_address' => 'Siporex, chez un ami'])->assertCreated();
+        $order = Order::find($other->json('data.id'));
+        $this->assertSame($this->angre->id, $order->pickup_zone_id);
+        $this->assertSame('Siporex, chez un ami', $order->pickup_address);
+        $this->assertNull($order->pickup_landmark);
+        $this->assertNull($order->pickup_lat);
     }
 
     public function test_full_lifecycle_with_different_pickup_and_delivery_couriers(): void

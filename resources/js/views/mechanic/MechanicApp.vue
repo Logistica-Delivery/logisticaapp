@@ -14,7 +14,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import MobileLayout from '../../components/mobile/MobileLayout.vue'
 import OfferAlert from '../../components/mechanic/OfferAlert.vue'
-import { UserIcon, VehicleIcon, WrenchIcon } from '../../components/mobile/icons'
+import { BoxIcon, UserIcon, VehicleIcon, WrenchIcon } from '../../components/mobile/icons'
 import { loadBranding, spaceColor } from '../../composables/useBranding'
 import { board, loadBoard, loadMechanicSetup, loadStepQueue, sendPosition, startStepSync, stepQueue } from '../../composables/useMechanic'
 import { useAuthStore } from '../../stores/auth'
@@ -69,6 +69,7 @@ watch(() => notifications.unread, (now, before) => { if (now > before) loadBoard
 const tabs = computed(() => [
   { to: '/mecanicien', label: 'Pannes', icon: WrenchIcon, exact: true, badge: board.data ? (board.data.todo.length + board.data.current.length) || null : null },
   { to: '/mecanicien/vehicules', label: 'Véhicules', icon: VehicleIcon },
+  { to: '/mecanicien/pieces', label: 'Pièces', icon: BoxIcon },
   { to: '/mecanicien/profil', label: 'Profil', icon: UserIcon },
 ])
 

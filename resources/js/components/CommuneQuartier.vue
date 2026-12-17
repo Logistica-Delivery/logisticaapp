@@ -13,7 +13,7 @@
       <label :class="mobile ? 'm-label' : 'label'" :for="`${id}-quartier`">Quartier<span v-if="quartierRequired" class="text-red-600"> *</span></label>
       <SearchSelect
         v-if="quartiers.length" :id="`${id}-quartier`" :model-value="quartierId" :options="quartierOptions"
-        :placeholder="`— Quartier de ${commune.name} —`" :empty-value="null" :allow-empty="false" :threshold="8"
+        :placeholder="`— Quartier de ${commune.name} —`" :empty-value="null" :allow-empty="communeEnough" :threshold="8"
         :search-placeholder="`Quartier de ${commune.name}…`" :input-class="inputClass" :required="quartierRequired" :disabled="disabled"
         aria-label="Quartier" @update:model-value="pickQuartier"
       />
@@ -58,6 +58,8 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
   // Ajout d'un quartier manquant (seulement si le compte gère les zones)
   allowAdd: { type: Boolean, default: true },
+  // La commune suffit (départ d'une course) : le quartier est facultatif
+  communeEnough: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:modelValue', 'added'])
 
@@ -87,7 +89,7 @@ const quartiers = computed(() => (communeId.value === null ? [] : all.value.filt
   .sort((a, b) => plain(shortName(a)).localeCompare(plain(shortName(b))))))
 const quartierOptions = computed(() => quartiers.value.map((z) => ({ value: z.id, label: shortName(z) })))
 const quartierId = computed(() => (byId.value[props.modelValue]?.parent_id ? props.modelValue : null))
-const quartierRequired = computed(() => quartiers.value.length > 0 && (props.required || communeId.value !== null))
+const quartierRequired = computed(() => !props.communeEnough && quartiers.value.length > 0 && (props.required || communeId.value !== null))
 
 // Valeur reçue (quartier ou commune) : la commune affichée suit ; une valeur vidée garde la commune choisie
 // Une commune qui a des quartiers (reçue d'un message lu, d'une ancienne course) n'est pas un lieu complet : la valeur
@@ -96,17 +98,17 @@ watch(() => [props.modelValue, props.zones.length], () => {
   const zone = byId.value[props.modelValue]
   if (!zone) return
   communeId.value = zone.parent_id ?? zone.id
-  if (!zone.parent_id && quartiers.value.length) emit('update:modelValue', null)
+  if (!zone.parent_id && quartiers.value.length && !props.communeEnough) emit('update:modelValue', null)
 }, { immediate: true })
 
 function pickCommune(id) {
   communeId.value = id
   // Commune sans quartier : elle suffit ; sinon, le quartier reste à choisir
-  emit('update:modelValue', id !== null && !quartiers.value.length ? id : null)
+  emit('update:modelValue', id !== null && (!quartiers.value.length || props.communeEnough) ? id : null)
 }
 
 function pickQuartier(id) {
-  emit('update:modelValue', id)
+  emit('update:modelValue', id ?? (props.communeEnough ? communeId.value : null))
 }
 
 async function addQuartier() {

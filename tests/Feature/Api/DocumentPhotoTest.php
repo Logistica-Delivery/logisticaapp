@@ -135,6 +135,8 @@ class DocumentPhotoTest extends TestCase
 
     public function test_return_handover_keeps_the_scanned_slip_and_its_original(): void
     {
+        // Remise signée sur le bon : entreprise qui ne demande pas la confirmation du client
+        $this->company->update(['return_confirmation' => false]);
         $order = $this->createOrder();
         Sanctum::actingAs($this->dispatcher);
         $this->postJson("/api/v1/orders/{$order->id}/assign", ['type' => 'pickup', 'courier_id' => $this->courierA->id]);

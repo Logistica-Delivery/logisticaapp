@@ -49,6 +49,8 @@ class UserResource extends JsonResource
             // Espace de l'application : équipe, livreur ou client
             'space' => $this->space(),
             'status' => $this->status,
+            // Compte supprimé avec un historique : anonymisé, gardé pour les courses et l'argent
+            'archived_at' => $this->archived_at,
             'last_login_at' => $this->last_login_at,
             'company' => CompanyResource::make($this->whenLoaded('company')),
             'merchant_id' => $this->merchant_id,
@@ -66,6 +68,9 @@ class UserResource extends JsonResource
                 // Rappel dans l'application tant que le lieu de ramassage n'est pas localisé
                 'has_pickup_location' => $this->merchant->hasPickupLocation(),
                 'pickup_location_source' => $this->merchant->pickup_location_source,
+                // Départ proposé sur une nouvelle course e-commerce (modifiable)
+                'pickup_zone_id' => $this->merchant->pickup_zone_id,
+                'pickup_address' => $this->merchant->pickup_address,
             ] : null),
             'courier' => $this->whenLoaded('courier', fn () => $this->courier ? [
                 'id' => $this->courier->id,

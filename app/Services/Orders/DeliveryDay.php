@@ -4,6 +4,7 @@ namespace App\Services\Orders;
 
 use App\Enums\OrderEventType;
 use App\Enums\OrderStatus;
+use App\Enums\Role;
 use App\Models\Company;
 use App\Models\Order;
 use App\Models\User;
@@ -94,6 +95,33 @@ class DeliveryDay
         return $reason === 'cutoff'
             ? "livraisons du jour closes depuis {$company->cutoffFor()}"
             : 'livraisons du jour fermées par l\'agence';
+    }
+
+    /**
+     * Livrer aujourd'hui malgré l'heure limite ou la journée fermée : administrateur et dispatch seulement
+     * (jamais le client ni ses équipes).
+     */
+    public function canForceToday(User $actor): bool
+    {
+        return $actor->merchant_id === null && $actor->hasAnyRole([Role::Admin->value, Role::Dispatcher->value]);
+    }
+
+    /**
+     * Course que l'administrateur ou le dispatch garde aujourd'hui malgré la fermeture : marquée « après
+     * l'heure limite » pour le dispatch, au lieu d'être décalée. Renvoie la raison de la fermeture, ou null
+     * (journée ouverte, ou course prévue un autre jour).
+     */
+    public function keepToday(Order $order, Company $company): ?string
+    {
+        $reason = $this->closedReason($company);
+        if ($reason === null || ! $this->isForToday($order, $company)) {
+            return null;
+        }
+
+        $today = $this->today($company)->toDateString();
+        $order->forceFill(['delivery_scheduled_date' => $today, 'first_delivery_date' => $today, 'after_cutoff' => true])->save();
+
+        return $this->reasonText($company, $reason);
     }
 
     /**

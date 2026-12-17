@@ -36,6 +36,7 @@
             <button v-if="p.formula === 'mad_contract'" type="button" class="text-blue-600" @click="editCouriers(p)">Changer les livreurs</button>
             <button type="button" class="text-blue-600" @click="editOptions(p)">Réglages…</button>
           </div>
+          <ContractPapers :id="p.id" type="billing_plan" class="pt-2" />
         </li>
       </ul>
       <p v-else class="text-sm text-slate-600">Aucune formule : courses ordinaires.</p>
@@ -152,6 +153,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import http, { apiErrorMessage } from '../bootstrap/axios'
 import Modal from './Modal.vue'
+import ContractPapers from './contracts/ContractPapers.vue'
 import ActivityOptionsFields from './settings/ActivityOptionsFields.vue'
 import ZoneCoverage from './ZoneCoverage.vue'
 import { useAuthStore } from '../stores/auth'

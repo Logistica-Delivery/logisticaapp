@@ -16,6 +16,7 @@ use App\Models\OrderAssignment;
 use App\Services\Assignment\AutoAssigner;
 use App\Services\Assignment\MadCouriers;
 use App\Services\Couriers\CourierCapabilities;
+use App\Services\Couriers\CourierRoute;
 use App\Services\Couriers\CourierTracker;
 use App\Services\Finance\CourierPay;
 use App\Services\Orders\DeliveryDayRule;
@@ -34,6 +35,10 @@ class CourierSpaceController extends Controller
         $courier = $request->user()->courier;
         abort_if($courier === null, 403, 'Profil livreur introuvable.');
         $courier->touchSeen();
+        // Itinéraire organisé : les nouvelles missions y prennent place avant d'être listées
+        if (! $request->boolean('history')) {
+            app(CourierRoute::class)->placeNew($courier);
+        }
 
         $assignments = OrderAssignment::query()
             ->where('courier_id', $courier->id)
@@ -49,6 +54,9 @@ class CourierSpaceController extends Controller
                 ...OrderController::LIST_RELATIONS,
                 'billingPlan',
                 'expenses' => fn ($e) => $e->active()->where('courier_id', $courier->id)->orderBy('id'),
+                // Consignes du destinataire déjà signalées, report ou retour en attente de validation
+                'instructionEvents' => fn ($q) => $q->with('incidentReason'),
+                'pendingProposal' => fn ($q) => $q->with(['proposer', 'reason', 'event']),
             ])])
             ->orderByRaw("CASE type WHEN 'pickup' THEN 0 WHEN 'delivery' THEN 1 ELSE 2 END")
             // Tournée organisée : livraisons dans l'ordre choisi, les nouvelles ensuite

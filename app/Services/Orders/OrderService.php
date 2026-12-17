@@ -7,11 +7,14 @@ use App\Enums\FeePayer;
 use App\Enums\OrderEventType;
 use App\Enums\OrderStatus;
 use App\Enums\ReturnCause;
+use App\Enums\ShipmentType;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Company;
 use App\Models\Hub;
+use App\Models\IncidentReason;
 use App\Models\Merchant;
 use App\Models\Order;
+use App\Models\OrderProposal;
 use App\Models\Product;
 use App\Models\Recipient;
 use App\Models\User;
@@ -49,9 +52,19 @@ class OrderService
         'merchant_reference', 'description', 'package_size', 'weight_kg', 'is_fragile', 'is_express', 'merchant_note',
         // Clients sous formule (distribution, MAD) : type d'envoi et délai
         'shipment_type', 'shipment_quantity', 'pli_kind', 'declared_value', 'delivery_delay',
+        // Envois remis ensemble : détail (MAD, une course) ou courses de la même saisie (distribution)
+        'shipment_contents', 'shipment_group',
+        // Distribution, MAD : décharge à faire signer et à rendre au client (sans supplément)
+        'requires_discharge', 'discharge_note',
     ];
 
     private const MONEY_FIELDS = ['items_amount', 'fee_payer'];
+
+    // Départ, demandeur, courrier interne, destination de l'annuaire : avant le ramassage
+    private const LINK_FIELDS = ['department_id', 'from_headquarters', 'requested_by', 'to_department_id', 'to_headquarters', 'destination_id'];
+
+    // Client et activité : avant le ramassage, avec l'autorisation « Changer le client ou l'activité »
+    public const SENSITIVE_FIELDS = ['merchant_id', 'activity'];
 
     public function __construct(
         private readonly PricingService $pricing,
@@ -64,6 +77,57 @@ class OrderService
         private readonly Departments $departments,
         private readonly Destinations $destinations,
     ) {}
+
+    /**
+     * Saisie avec plusieurs types d'envoi remis ensemble (shipment_contents : chèques, plis, colis) : une seule
+     * course, qui garde le détail des envois. Distribution : chaque type est facturé avec sa règle (une ligne de
+     * facturation par type, ClientPricing) ; MAD : facturation à la course, inchangée. E-commerce : une course
+     * ordinaire.
+     *
+     * @param  array<string, mixed>  $data  données validées (StoreOrderRequest)
+     * @return list<Order> la course créée (liste d'un élément)
+     */
+    public function createShipments(User $actor, Merchant $merchant, array $data, string $source = 'dashboard'): array
+    {
+        $contents = self::contents($data['shipment_contents'] ?? null);
+        unset($data['shipment_contents'], $data['shipment_group']);
+        if ($contents === [] || $this->activity($actor, $merchant, $data['activity'] ?? null) === Activity::Ecommerce) {
+            return [$this->create($actor, $merchant, $data, $source)];
+        }
+        [$first] = $contents;
+
+        return [$this->create($actor, $merchant, [
+            ...$data,
+            'shipment_type' => $first['type'],
+            'shipment_quantity' => $first['quantity'],
+            'shipment_contents' => count($contents) > 1 ? $contents : null,
+        ], $source)];
+    }
+
+    /**
+     * Envois remis ensemble, dans l'ordre chèque, pli, colis, avec leur nombre (plusieurs colis : facturés comme
+     * un seul, sur leur poids total).
+     *
+     * @return list<array{type: string, quantity: int}>
+     */
+    public static function contents(mixed $lines): array
+    {
+        $byType = [];
+        foreach (is_array($lines) ? $lines : [] as $line) {
+            $type = ShipmentType::tryFrom((string) ($line['type'] ?? ''));
+            if ($type !== null) {
+                $byType[$type->value] = min(10000, max(1, (int) ($line['quantity'] ?? 1)));
+            }
+        }
+        $ordered = [];
+        foreach ([ShipmentType::Cheque, ShipmentType::Pli, ShipmentType::Colis] as $type) {
+            if (isset($byType[$type->value])) {
+                $ordered[] = ['type' => $type->value, 'quantity' => $byType[$type->value]];
+            }
+        }
+
+        return $ordered;
+    }
 
     /**
      * @param  array<string, mixed>  $data  données validées (StoreOrderRequest)
@@ -100,6 +164,10 @@ class OrderService
             // Annuaire des destinations : la destination choisie remplit la fiche
             $data = $this->destinations->prepare($merchant, $activity->value, $data);
 
+            // Détail des envois : course de distribution ou de MAD qui en contient de plusieurs types (createShipments)
+            $contents = self::contents($data['shipment_contents'] ?? null);
+            $data['shipment_contents'] = $activity !== Activity::Ecommerce && count($contents) > 1 ? $contents : null;
+
             // Distribution et MAD : rien à encaisser auprès du destinataire, la course passe sur la facture du mois
             if ($activity !== Activity::Ecommerce) {
                 $this->assertNoCollection($activity, $data);
@@ -119,11 +187,16 @@ class OrderService
             if ($hub === null) {
                 $data['pickup_zone_id'] ??= $merchant->pickup_zone_id;
                 $data['pickup_address'] ??= $merchant->pickup_address;
-                $data['pickup_landmark'] ??= $merchant->pickup_landmark;
                 $data['pickup_contact_name'] ??= $merchant->contact_name ?? $merchant->business_name;
                 $data['pickup_phone'] ??= $merchant->phone;
-                $data['pickup_lat'] ??= $merchant->pickup_lat;
-                $data['pickup_lng'] ??= $merchant->pickup_lng;
+                // Repère et position GPS du client : seulement quand la course part de son adresse habituelle
+                $usual = (int) $data['pickup_zone_id'] === (int) $merchant->pickup_zone_id
+                    && trim((string) $data['pickup_address']) === trim((string) $merchant->pickup_address);
+                if ($usual) {
+                    $data['pickup_landmark'] ??= $merchant->pickup_landmark;
+                    $data['pickup_lat'] ??= $merchant->pickup_lat;
+                    $data['pickup_lng'] ??= $merchant->pickup_lng;
+                }
             }
 
             if ($data['pickup_zone_id'] === null) {
@@ -161,11 +234,13 @@ class OrderService
             ]);
             $order->cod_amount = Order::computeCodAmount($itemsAmount, $order->totalFees(), $feePayer);
             $this->departments->assertQuota($actor, $order);
-            // Courrier interne : le département n'entre pas dans le carnet des destinataires
-            $order->recipient_id = empty($data['to_department_id']) ? $this->rememberRecipient($merchant, $data)->id : null;
+            // Courrier interne (département ou siège) : il n'entre pas dans le carnet des destinataires
+            $order->recipient_id = empty($data['to_department_id']) && empty($data['to_headquarters']) ? $this->rememberRecipient($merchant, $data)->id : null;
             $order->save();
             // L'annuaire apprend de la course (destination reliée, corrigée ou ajoutée)
-            $this->destinations->learn($order, $actor);
+            if (empty($data['to_headquarters'])) {
+                $this->destinations->learn($order, $actor);
+            }
 
             $location = $items !== [] ? $this->stock->location($merchant, $hub) : null;
             foreach ($items as $item) {
@@ -187,8 +262,16 @@ class OrderService
                 'meta' => ['source' => $source],
             ]);
 
-            // Règles de validation : journée fermée (heure limite ou dispatch) → livraison au prochain jour
-            $postponed = $this->deliveryDay->postponeIfClosed($order, $company);
+            // Règles de validation : journée fermée (heure limite ou dispatch) → livraison au prochain jour,
+            // sauf si l'administrateur ou le dispatch a confirmé la livraison aujourd'hui
+            $postponed = null;
+            if (! empty($data['deliver_today_anyway']) && $this->deliveryDay->canForceToday($actor)) {
+                if ($kept = $this->deliveryDay->keepToday($order, $company)) {
+                    $this->journal->record($order, $actor, OrderEventType::Note, ['note' => "Prévue aujourd'hui malgré la fermeture ({$kept})"]);
+                }
+            } else {
+                $postponed = $this->deliveryDay->postponeIfClosed($order, $company);
+            }
 
             // Demande d'un agent : d'abord l'accord du chef de son service, puis la validation habituelle
             if ($this->departments->needsApproval($actor, $order)) {
@@ -270,62 +353,67 @@ class OrderService
      *
      * @param  array<string, mixed>  $data  données validées (UpdateOrderRequest)
      */
-    public function update(User $actor, Order $order, array $data): Order
+    /**
+     * Ce qui se modifie encore sur la course : rien une fois partie en livraison ou terminée ; après le ramassage,
+     * seules les informations de livraison. Sert à l'écran (champs grisés, avec la raison) et à update().
+     *
+     * @return array{allowed: bool, reason: ?string, locked: array<string, string>}
+     */
+    public static function editability(Order $order): array
     {
-        return DB::transaction(function () use ($actor, $order, $data) {
+        $status = $order->status;
+        if ($status->isFinal() || $status === OrderStatus::OutForDelivery) {
+            return ['allowed' => false, 'reason' => "Une course « {$status->label()} » ne peut plus être modifiée.", 'locked' => []];
+        }
+
+        $locked = [];
+        if (! $status->isBeforePickup()) {
+            $locked = array_fill_keys(
+                [...self::PICKUP_FIELDS, ...self::MONEY_FIELDS, ...self::LINK_FIELDS, ...self::SENSITIVE_FIELDS, 'items', 'is_fragile', 'weight_kg', 'package_size'],
+                'Le colis a déjà été récupéré : seules les informations de livraison sont modifiables.',
+            );
+        }
+        if ($order->prepared_at !== null) {
+            $locked['items'] ??= 'La commande est déjà préparée à l\'entrepôt : ses articles ne se modifient plus.';
+        }
+        if (str_starts_with((string) $order->billing_basis, 'lot')) {
+            $locked = [...array_fill_keys(self::SENSITIVE_FIELDS, 'Cette course fait partie d\'un lot : son client et son activité ne se modifient pas.'), ...$locked];
+        }
+        if ($order->fromWarehouse()) {
+            $locked = [...$locked, ...array_fill_keys(self::PICKUP_FIELDS, 'Cette commande part de l\'entrepôt : l\'adresse de ramassage ne se modifie pas.')];
+        }
+
+        return ['allowed' => true, 'reason' => null, 'locked' => $locked];
+    }
+
+    /**
+     * @param  array<string, mixed>  $expected  valeurs que l'écran affichait pour les champs modifiés : si l'une a
+     *                                          changé entre-temps (quelqu'un d'autre), rien n'est enregistré
+     */
+    public function update(User $actor, Order $order, array $data, array $expected = []): Order
+    {
+        return DB::transaction(function () use ($actor, $order, $data, $expected) {
             $order = Order::query()->lockForUpdate()->findOrFail($order->id);
-            $status = $order->status;
-
-            if ($status->isFinal() || $status === OrderStatus::OutForDelivery) {
-                throw new BusinessRuleException("Une course « {$status->label()} » ne peut plus être modifiée.", 'status');
-            }
-
-            if ($order->fromWarehouse() && array_intersect(array_keys($data), self::PICKUP_FIELDS)) {
-                throw new BusinessRuleException('Cette commande part de l\'entrepôt : l\'adresse de ramassage ne se modifie pas.', 'pickup_zone_id');
-            }
-
-            if (! $status->isBeforePickup() && array_intersect(array_keys($data), [...self::PICKUP_FIELDS, ...self::MONEY_FIELDS, 'is_fragile', 'weight_kg', 'package_size'])) {
-                throw new BusinessRuleException('Le colis a déjà été récupéré : seules les informations de livraison sont modifiables.', 'status');
-            }
-
-            $order->fill(Arr::only($data, [...self::PICKUP_FIELDS, ...self::DELIVERY_FIELDS, ...self::PACKAGE_FIELDS]));
-
-            if ($order->activity !== Activity::Ecommerce) {
-                $this->assertNoCollection($order->activity, $data);
-                unset($data['items_amount'], $data['fee_payer']);
-            }
-
-            if (array_key_exists('fee_payer', $data)) {
-                $order->fee_payer = FeePayer::from($data['fee_payer']);
-            }
-
-            if (array_key_exists('items_amount', $data)) {
-                $order->items_amount = (int) $data['items_amount'];
-            }
-
-            if ($order->isDirty(['pickup_zone_id', 'delivery_zone_id', 'is_express', 'is_fragile', 'weight_kg', 'shipment_type', 'shipment_quantity', 'delivery_delay'])) {
-                $order->fill($this->price($order->merchant, $order->activity, [
-                    ...$order->only(['pickup_zone_id', 'delivery_zone_id', 'is_express', 'is_fragile', 'weight_kg']),
-                    'shipment_type' => $order->shipment_type?->value,
-                    'shipment_quantity' => $order->shipment_quantity,
-                    'delivery_delay' => $order->delivery_delay?->value,
-                    // Colis d'un lot : reste dans son lot (sans se compter lui-même)
-                    ...($order->billing_basis !== null && str_starts_with((string) $order->billing_basis, 'lot')
-                        ? ['billing_plan_id' => $order->billing_plan_id, 'exclude_order_id' => $order->id] : []),
-                ]));
-            }
-
-            $order->cod_amount = Order::computeCodAmount($order->items_amount, $order->totalFees(), $order->fee_payer);
+            $this->assertNotStale($order, $data, $expected);
+            $items = $this->applyEdit($actor, $order, $data);
 
             $changes = collect($order->getDirty())->except(['updated_at', 'pricing_details'])
                 ->map(fn ($new, $field) => ['from' => $order->getRawOriginal($field), 'to' => $order->getAttributes()[$field]])
                 ->all();
 
-            if ($changes === []) {
+            if ($changes === [] && $items === null) {
                 return $order;
             }
 
-            if ($order->isDirty(['recipient_phone', 'delivery_zone_id', 'delivery_address', 'recipient_name'])) {
+            if ($order->isDirty(['department_id', 'merchant_id'])) {
+                $this->departments->assertQuota($actor, $order);
+            }
+            $learn = $order->isDirty('destination_id') && $order->destination_id !== null;
+
+            // Courrier interne : hors du carnet des destinataires
+            if ($order->to_department_id !== null) {
+                $order->recipient_id = null;
+            } elseif ($order->isDirty(['recipient_phone', 'delivery_zone_id', 'delivery_address', 'recipient_name', 'merchant_id', 'to_department_id'])) {
                 $order->recipient_id = $this->rememberRecipient($order->merchant, $order->only([
                     'recipient_name', 'recipient_phone', 'recipient_phone2', 'delivery_zone_id',
                     'delivery_address', 'delivery_landmark', 'delivery_lat', 'delivery_lng',
@@ -342,24 +430,369 @@ class OrderService
             if ($rescheduleId !== null) {
                 Reschedules::closeIfEmpty($rescheduleId);
             }
+            if ($items !== null) {
+                $changes['items'] = $this->replaceItems($actor, $order, $items);
+            }
+            if ($learn) {
+                $this->destinations->learn($order, $actor);
+            }
 
             $this->journal->record($order, $actor, OrderEventType::Edited, [
                 'meta' => ['changes' => $changes],
             ]);
+            $this->tellCouriers($order, $actor, array_keys($changes));
 
             return $order;
         });
     }
 
-    public function addNote(User $actor, Order $order, string $note, bool $visibleToMerchant = true, ?float $lat = null, ?float $lng = null): void
+    /**
+     * Modification simultanée : l'écran envoie ce qu'il affichait ; une valeur changée entre-temps bloque tout.
+     */
+    private function assertNotStale(Order $order, array $data, array $expected): void
+    {
+        $changed = [];
+        foreach (array_intersect_key($expected, $data) as $field => $shown) {
+            if (! in_array($field, [...self::PICKUP_FIELDS, ...self::DELIVERY_FIELDS, ...self::PACKAGE_FIELDS, ...self::MONEY_FIELDS], true)) {
+                continue;
+            }
+            $current = $order->getAttribute($field);
+            $current = match (true) {
+                $current instanceof \DateTimeInterface => $current->format('Y-m-d'),
+                $current instanceof \BackedEnum => $current->value,
+                default => $current,
+            };
+            $same = is_bool($current) || is_bool($shown)
+                ? (bool) $current === (bool) $shown
+                : (is_numeric($current) && is_numeric($shown) ? (float) $current === (float) $shown : (string) $current === (string) $shown);
+            if (! $same) {
+                $changed[] = $field;
+            }
+        }
+        if ($changed !== []) {
+            $what = mb_strtolower(implode(', ', EditLabels::labels($changed)));
+
+            throw new BusinessRuleException("Cette course vient d'être modifiée par quelqu'un d'autre ({$what}). Rien n'a été enregistré : vérifiez les nouvelles valeurs, puis recommencez.", 'stale');
+        }
+    }
+
+    /**
+     * Adresse, téléphone, jour ou montant changés : les livreurs en mission sur la course sont prévenus.
+     *
+     * @param  list<string>  $fields  champs modifiés
+     */
+    private function tellCouriers(Order $order, User $actor, array $fields): void
+    {
+        $labels = EditLabels::labels(array_values(array_intersect($fields, EditLabels::COURIER_FIELDS)));
+        if ($labels === []) {
+            return;
+        }
+        $couriers = User::withoutGlobalScopes()
+            ->whereIn('id', $order->assignments()->active()->with('courier:id,user_id')->get()->pluck('courier.user_id')->filter())
+            ->where('id', '!=', $actor->id)
+            ->get();
+        if ($couriers->isEmpty()) {
+            return;
+        }
+        $title = "✏️ Course {$order->tracking_code} modifiée";
+        $body = 'Changé : '.mb_strtolower(implode(', ', $labels)).'. Ouvrez la mission pour voir les nouvelles informations.';
+        DB::afterCommit(fn () => Notification::send($couriers, new OrderAlert($order, 'order_edited', $title, $body)));
+    }
+
+    /**
+     * Ce que donnerait la modification, sans rien enregistrer : nouveau prix et nouveau montant à encaisser.
+     */
+    public function previewUpdate(User $actor, Order $order, array $data): Order
+    {
+        $order = Order::query()->findOrFail($order->id);
+        $this->applyEdit($actor, $order, $data);
+
+        return $order;
+    }
+
+    /**
+     * Applique les champs modifiés sur la course (sans l'enregistrer) et recalcule le prix et le montant à encaisser.
+     *
+     * @return ?list<array{product: ?Product, label: string, quantity: int, unit_price: int}> nouveaux articles de
+     *                                                                                        la course, s'ils changent
+     */
+    private function applyEdit(User $actor, Order $order, array $data): ?array
+    {
+        $edit = self::editability($order);
+        if (! $edit['allowed']) {
+            throw new BusinessRuleException($edit['reason'], 'status');
+        }
+        foreach (array_intersect_key($edit['locked'], $data) as $field => $reason) {
+            throw new BusinessRuleException($reason, $order->fromWarehouse() && in_array($field, self::PICKUP_FIELDS, true) ? 'pickup_zone_id' : 'status');
+        }
+
+        $moved = $this->applyOwner($actor, $order, $data);
+        $data = $this->applyLinks($actor, $order, $data, $moved);
+        $items = $this->editedItems($order, $data);
+
+        $order->fill(Arr::only($data, [...self::PICKUP_FIELDS, ...self::DELIVERY_FIELDS, ...self::PACKAGE_FIELDS]));
+
+        if ($order->activity !== Activity::Ecommerce) {
+            $this->assertNoCollection($order->activity, $data);
+            unset($data['items_amount'], $data['fee_payer']);
+            $order->items_amount = 0;
+            $order->fee_payer = FeePayer::Merchant;
+        } elseif ($order->isDirty('activity') && ! array_key_exists('fee_payer', $data)) {
+            $order->fee_payer = $order->merchant->default_fee_payer;
+        }
+
+        if (array_key_exists('fee_payer', $data)) {
+            $order->fee_payer = FeePayer::from($data['fee_payer']);
+        }
+
+        if (array_key_exists('items_amount', $data)) {
+            $order->items_amount = (int) $data['items_amount'];
+        } elseif ($items && $order->activity === Activity::Ecommerce) {
+            // Articles changés : leur total devient le montant des articles (sauf montant saisi)
+            $order->items_amount = array_sum(array_map(fn ($i) => $i['quantity'] * $i['unit_price'], $items));
+        }
+
+        if ($moved || $order->isDirty(['pickup_zone_id', 'delivery_zone_id', 'is_express', 'is_fragile', 'weight_kg', 'shipment_type', 'shipment_quantity', 'delivery_delay'])) {
+            $order->fill($this->price($order->merchant, $order->activity, [
+                ...$order->only(['pickup_zone_id', 'delivery_zone_id', 'is_express', 'is_fragile', 'weight_kg']),
+                'shipment_type' => $order->shipment_type?->value,
+                'shipment_quantity' => $order->shipment_quantity,
+                'delivery_delay' => $order->delivery_delay?->value,
+                // Plusieurs types d'envoi : chaque type garde sa ligne de facturation (sauf type ou nombre changé)
+                'shipment_contents' => $moved || $order->isDirty(['shipment_type', 'shipment_quantity']) ? null : $order->shipment_contents,
+                // Colis d'un lot : reste dans son lot (sans se compter lui-même)
+                ...(! $moved && $order->billing_basis !== null && str_starts_with((string) $order->billing_basis, 'lot')
+                    ? ['billing_plan_id' => $order->billing_plan_id, 'exclude_order_id' => $order->id] : []),
+            ]));
+            if ($moved) {
+                $order->shipment_contents = null;
+                $order->internal_due_at = app(InternalDelays::class)->dueAt($order->merchant->company, $order->activity, $order->billing_plan_id, $order->created_at ?? now());
+            }
+        }
+
+        $order->cod_amount = Order::computeCodAmount($order->items_amount, $order->totalFees(), $order->fee_payer);
+
+        return $items;
+    }
+
+    /**
+     * Autre client ou autre activité (autorisation à part, avant le ramassage) : la course change de compte, son
+     * ramassage devient celui du nouveau client et son prix est recalculé.
+     *
+     * @return bool la course a changé de client ou d'activité
+     */
+    private function applyOwner(User $actor, Order $order, array $data): bool
+    {
+        $merchantId = (int) ($data['merchant_id'] ?? $order->merchant_id);
+        $wanted = Activity::tryFrom((string) ($data['activity'] ?? '')) ?? $order->activity;
+        if ($merchantId === (int) $order->merchant_id && $wanted === $order->activity) {
+            return false;
+        }
+
+        if ($merchantId !== (int) $order->merchant_id) {
+            $merchant = Merchant::forCompany($order->company_id)->find($merchantId)
+                ?? throw new BusinessRuleException('Client inconnu.', 'merchant_id');
+            if (! $merchant->isActive()) {
+                throw new BusinessRuleException('Ce compte marchand est suspendu.', 'merchant_id');
+            }
+            if ($order->fromWarehouse() || $order->items()->whereNotNull('product_id')->exists()) {
+                throw new BusinessRuleException('Cette course contient des produits du stock de son client : retirez-les d\'abord, ou annulez-la et créez-la chez l\'autre client.', 'merchant_id');
+            }
+            $order->merchant_id = $merchant->id;
+            $order->setRelation('merchant', $merchant);
+        }
+        $order->activity = $this->activity($actor, $order->merchant, $wanted);
+
+        return true;
+    }
+
+    /**
+     * Départ (le siège ou un département), demandeur, courrier interne et destination de l'annuaire : mêmes règles
+     * qu'à la création. Un nouveau départ donne son adresse de ramassage, une nouvelle destination son adresse de
+     * livraison, sauf pour les champs saisis dans la même modification.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed> données complétées (adresses déduites)
+     */
+    private function applyLinks(User $actor, Order $order, array $data, bool $moved): array
+    {
+        $has = fn (string $key) => array_key_exists($key, $data);
+        if (! $moved && array_intersect(self::LINK_FIELDS, array_keys($data)) === []) {
+            return $data;
+        }
+        $merchant = $order->merchant;
+        $delivery = Arr::only($data, self::DELIVERY_FIELDS);
+
+        $departmentId = $has('department_id') ? $data['department_id'] : ($moved ? null : $order->department_id);
+        $toId = $has('to_department_id') ? $data['to_department_id'] : ($moved ? null : $order->to_department_id);
+        $prepared = $this->departments->prepare($actor, $merchant, $order->activity, [
+            ...Arr::only($data, self::PICKUP_FIELDS),
+            ...$delivery,
+            'pickup_hub_id' => $order->pickup_hub_id,
+            'department_id' => $departmentId,
+            'from_headquarters' => $has('from_headquarters') ? $data['from_headquarters'] : ($departmentId === null && ($has('department_id') || ! $moved)),
+            'requested_by' => $has('requested_by') ? $data['requested_by'] : ($moved ? null : $order->requested_by),
+            'to_department_id' => $toId,
+            'to_headquarters' => $data['to_headquarters'] ?? false,
+        ]);
+
+        $newDepartment = $prepared['department_id'] ?? null;
+        $newTo = $prepared['to_department_id'] ?? null;
+        $departure = $moved || (int) $newDepartment !== (int) $order->department_id;
+        $internal = ! empty($prepared['to_headquarters']) || ($newTo !== null && (int) $newTo !== (int) $order->to_department_id);
+        $order->department_id = $newDepartment;
+        $order->to_department_id = $newTo;
+        $order->requested_by = array_key_exists('requested_by', $prepared) ? $prepared['requested_by'] : ($moved ? null : $order->requested_by);
+
+        // Nouveau départ : on ramasse chez le département, sinon chez le client
+        if ($departure && ! $order->fromWarehouse()) {
+            $pickup = Arr::only($prepared, self::PICKUP_FIELDS);
+            $pickup['pickup_zone_id'] ??= $merchant->pickup_zone_id;
+            $pickup['pickup_address'] ??= $merchant->pickup_address;
+            $pickup['pickup_contact_name'] ??= $merchant->contact_name ?? $merchant->business_name;
+            $pickup['pickup_phone'] ??= $merchant->phone;
+            // Repère et position GPS du client : seulement quand la course part de son adresse habituelle
+            if ((int) $pickup['pickup_zone_id'] === (int) $merchant->pickup_zone_id
+                && trim((string) $pickup['pickup_address']) === trim((string) $merchant->pickup_address)) {
+                $pickup['pickup_landmark'] ??= $merchant->pickup_landmark;
+                $pickup['pickup_lat'] ??= $merchant->pickup_lat;
+                $pickup['pickup_lng'] ??= $merchant->pickup_lng;
+            }
+            if ($pickup['pickup_zone_id'] === null) {
+                throw new BusinessRuleException('Indiquez la zone de ramassage.', 'pickup_zone_id');
+            }
+            $data = [...$data, ...array_fill_keys(['pickup_landmark', 'pickup_lat', 'pickup_lng'], null), ...$pickup];
+        }
+        // Courrier interne : le département (ou le siège) destinataire donne l'adresse et le contact
+        if ($internal) {
+            $data = [...$data, ...Arr::only($prepared, self::DELIVERY_FIELDS)];
+            $order->destination_id = null;
+        }
+
+        // Destination de l'annuaire : elle remplit la fiche (sauf ce qui est saisi en même temps)
+        if ($has('destination_id') && ! $internal) {
+            $found = $this->destinations->prepare($merchant, $order->activity->value, [
+                ...$delivery, 'destination_id' => $data['destination_id'], 'to_department_id' => $newTo,
+            ]);
+            if (array_key_exists('destination_id', $found)) {
+                $order->destination_id = $found['destination_id'];
+                $data = [...$data, ...Arr::only($found, self::DELIVERY_FIELDS)];
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * Articles envoyés avec la modification : null s'ils sont les mêmes que ceux de la course.
+     *
+     * @param  array<string, mixed>  $data
+     * @return ?list<array{product: ?Product, label: string, quantity: int, unit_price: int}>
+     */
+    private function editedItems(Order $order, array $data): ?array
+    {
+        if (! array_key_exists('items', $data)) {
+            return null;
+        }
+        $hub = $order->pickup_hub_id ? Hub::forCompany($order->company_id)->find($order->pickup_hub_id) : null;
+        $items = $this->items($order->merchant, $data['items'] ?? [], $hub);
+        $line = fn ($productId, $label, $quantity, $price) => implode('|', [(int) $productId, $label, (int) $quantity, (int) $price]);
+        $before = $order->items()->orderBy('id')->get()->map(fn ($i) => $line($i->product_id, $i->label, $i->quantity, $i->unit_price))->all();
+        $after = array_map(fn ($i) => $line($i['product']?->id, $i['label'], $i['quantity'], $i['unit_price']), $items);
+
+        return $before === $after ? null : $items;
+    }
+
+    /**
+     * Remplace les articles de la course : le stock réservé est libéré, les nouveaux produits sont réservés.
+     *
+     * @param  list<array{product: ?Product, label: string, quantity: int, unit_price: int}>  $items
+     * @return array{from: ?string, to: ?string} pour l'historique
+     */
+    private function replaceItems(User $actor, Order $order, array $items): array
+    {
+        $text = fn (iterable $rows) => collect($rows)->map(fn ($i) => "{$i['quantity']} × {$i['label']}")->implode(', ') ?: null;
+        $from = $text($order->items()->orderBy('id')->get());
+
+        $this->stock->release($order, $actor, 'Articles de la course modifiés');
+        $order->items()->delete();
+
+        $hub = $order->pickup_hub_id ? Hub::forCompany($order->company_id)->find($order->pickup_hub_id) : null;
+        $location = $items !== [] ? $this->stock->location($order->merchant, $hub) : null;
+        foreach ($items as $item) {
+            $orderItem = $order->items()->create([
+                'product_id' => $item['product']?->id,
+                'stock_location_id' => $item['product'] ? $location->id : null,
+                'label' => $item['label'],
+                'quantity' => $item['quantity'],
+                'unit_price' => $item['unit_price'],
+            ]);
+            if ($item['product']) {
+                $this->stock->reserve($order, $orderItem->setRelation('product', $item['product'])->setRelation('location', $location), $actor);
+            }
+        }
+        $order->unsetRelation('items');
+
+        return ['from' => $from, 'to' => $text($items)];
+    }
+
+    public function addNote(User $actor, Order $order, ?string $note, bool $visibleToMerchant = true, ?float $lat = null, ?float $lng = null, ?IncidentReason $reason = null): void
     {
         $this->journal->record($order, $actor, OrderEventType::Note, [
             'note' => $note,
+            'incident_reason_id' => $reason?->id,
             'lat' => $lat,
             'lng' => $lng,
             // Une note du client est toujours visible par lui
             'visible_to_merchant' => $actor->merchant_id !== null || $visibleToMerchant,
         ]);
+    }
+
+    /**
+     * Consigne du destinataire signalée par le livreur (événement « information ») : notée dans l'historique ; l'heure de
+     * livraison demandée et le repère sont aussi enregistrés sur la course (affichés au livreur, à l'équipe, au client).
+     */
+    /** Consignes du destinataire gardées sur l'adresse de l'annuaire (distribution, MAD) */
+    public const STANDING_INSTRUCTIONS = ['d_receiving_hours', 'd_reception_desk', 'd_other_department'];
+
+    public function addInformation(User $actor, Order $order, IncidentReason $reason, ?string $note, ?string $time, ?float $lat = null, ?float $lng = null): void
+    {
+        $note = filled($note) ? trim($note) : null;
+        $hour = $time ? OrderProposal::hour($time) : null;
+        $text = match (true) {
+            $reason->asks === 'delivery_time' && $hour !== null => "À {$hour}".($note ? " · {$note}" : ''),
+            $reason->asks === 'time' && $hour !== null => "Vers {$hour}".($note ? " · {$note}" : ''),
+            default => $note,
+        };
+
+        DB::transaction(function () use ($actor, $order, $reason, $note, $time, $text, $lat, $lng) {
+            if ($reason->asks === 'delivery_time' && $time !== null) {
+                $order->forceFill(['delivery_time' => $time])->save();
+            }
+            // Distribution, MAD : consigne permanente de l'adresse (heures de réception, accueil, autre service),
+            // gardée sur la fiche de l'annuaire et rappelée aux prochaines livraisons ; même consigne : remplacée
+            if (in_array($reason->code, self::STANDING_INSTRUCTIONS, true) && $note !== null && $order->destination) {
+                $line = "{$reason->label} : {$note}";
+                $kept = collect(preg_split('/\R/', (string) $order->destination->instructions))
+                    ->filter(fn ($l) => trim($l) !== '' && ! str_starts_with($l, $reason->label.' :'))
+                    ->push($line)->implode("\n");
+                $order->destination->forceFill(['instructions' => mb_substr($kept, 0, 2000)])->save();
+            }
+            // Repère : gardé sur la course et dans le carnet du destinataire (prochaines livraisons)
+            if ($reason->code === 'i_landmark' && $note !== null) {
+                $landmark = mb_substr(trim(($order->delivery_landmark ? $order->delivery_landmark.' · ' : '').$note), 0, 255);
+                $order->forceFill(['delivery_landmark' => $landmark])->save();
+                $order->recipient?->forceFill(['landmark' => $landmark])->save();
+            }
+            $this->journal->record($order, $actor, OrderEventType::Note, [
+                'note' => $text,
+                'incident_reason_id' => $reason->id,
+                'lat' => $lat,
+                'lng' => $lng,
+                'visible_to_merchant' => (bool) $reason->visible_to_client,
+                'meta' => array_filter(['time' => $time]),
+            ]);
+        });
     }
 
     /** Le destinataire peut envoyer sa position depuis le lien de suivi tant que le colis n'est pas livré */
@@ -415,6 +848,8 @@ class OrderService
         }
 
         DB::transaction(function () use ($actor, $order, $note) {
+            // Report ou retour du livreur encore à valider : cette décision le remplace
+            app(OrderProposals::class)->settle($order, $actor);
             $order->markForReturn($actor->merchant_id !== null ? ReturnCause::Merchant : ReturnCause::Company);
             $order->save();
             $this->journal->record($order, $actor, OrderEventType::ReturnRequested, ['note' => $note]);

@@ -207,6 +207,7 @@
               </form>
               <button type="button" class="text-xs text-red-600" @click="cancelLease(l)">Arrêter le contrat</button>
             </template>
+            <ContractPapers :id="l.id" type="lease" class="border-t border-slate-100 pt-3" />
           </section>
         </div>
       </template>
@@ -243,6 +244,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import http, { apiErrorMessage } from '../../bootstrap/axios'
 import Modal from '../../components/Modal.vue'
+import ContractPapers from '../../components/contracts/ContractPapers.vue'
 import DocumentModal from '../../components/vehicles/DocumentModal.vue'
 import LeaseModal from '../../components/vehicles/LeaseModal.vue'
 import LogModal from '../../components/vehicles/LogModal.vue'

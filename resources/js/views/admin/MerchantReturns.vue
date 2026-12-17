@@ -4,10 +4,16 @@
     <div>
       <h1 class="text-xl font-bold">Retours clients</h1>
       <p class="text-sm text-slate-600">
-        Regroupez les colis à rendre d'un client sur un bon de retour confié à un livreur. Le client est prévenu par
-        WhatsApp ; à la remise, il signe dans l'application du livreur et toutes les courses passent « Retourné ».
+        Confiez les colis à rendre d'un client à un livreur : il les rapporte ensemble et les remet en une fois.
+        <template v-if="withQr">Chez le client, le livreur affiche un QR code : le client le scanne (ou confirme dans son application) et tous les colis passent « Retourné ».</template>
+        <template v-else>À la remise, toutes les courses passent « Retourné ».</template>
+        Besoin d'un document à imprimer ? Créez plutôt un bon de retour : le client est prévenu par WhatsApp.
       </p>
     </div>
+    <!-- Activité commune aux écrans Courses -->
+    <ActivityFilter note="Colis à rendre et bons de retour de cette activité seulement." />
+
+    <ReturnHandoverReview />
 
     <ReturnHandoverReview />
 
@@ -25,7 +31,8 @@
               v-model="courierFor[g.merchant.id]" input-class="input w-auto min-w-[14rem]" placeholder="Livreur…" :allow-empty="false" :empty-value="null" :aria-label="`Livreur pour ${g.merchant.business_name}`"
               :options="couriers.map((c) => ({ value: c.id, label: c.name, hint: `${holderCount(g, c.id) ? `a ${holderCount(g, c.id)} colis` : ''}${c.is_available ? '' : ' · indisponible'}`.replace(/^ · /, ''), search: c.phone }))"
             />
-            <button class="btn-primary" :disabled="!selectedOf(g).length || !courierFor[g.merchant.id] || busy" @click="create(g)"><Icone nom="bon-retour" /> Créer le bon ({{ selectedOf(g).length }})</button>
+            <button class="btn-primary" :disabled="!selectedOf(g).length || !courierFor[g.merchant.id] || busy" @click="assign(g)"><Icone nom="retourner" /> Confier le retour ({{ selectedOf(g).length }} colis)</button>
+            <button class="btn-secondary" :disabled="!selectedOf(g).length || !courierFor[g.merchant.id] || busy" @click="create(g)"><Icone nom="bon-retour" /> Avec un bon de retour</button>
           </div>
         </header>
         <table class="w-full text-sm">
@@ -36,6 +43,7 @@
               <td class="p-2">{{ o.recipient_name || o.recipient_phone }} <span class="text-xs text-slate-600">{{ o.zone }}</span></td>
               <td class="p-2 text-xs">{{ o.status_label }}<span v-if="o.incident"> · {{ o.incident }}</span></td>
               <td class="p-2 text-xs">
+                <span v-if="o.return_courier" class="mr-2 inline-flex items-center gap-1 text-blue-700"><Icone nom="livreur" taille="petite" /> confié à {{ o.return_courier.name }}</span>
                 <span v-if="o.held_by" class="inline-flex items-center gap-1 text-amber-700"><Icone nom="en-main" taille="petite" /> chez {{ o.held_by.name }}</span>
                 <span v-else class="text-emerald-700">Au dépôt</span>
               </td>
@@ -46,6 +54,9 @@
       </div>
       <p v-if="loaded && !candidates.length" class="card p-6 text-center text-slate-600"><Icone nom="bravo" class="inline" /> Aucun colis à rendre aux clients.</p>
     </section>
+
+    <!-- Décharges signées à rendre (distribution, MAD) -->
+    <DischargeReturns :couriers="couriers" />
 
     <!-- Bons -->
     <section class="card">
@@ -79,17 +90,24 @@
 <script setup>
 import Icone from '../../components/ui/Icone.vue'
 import SearchSelect from '../../components/SearchSelect.vue'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import CoursesTabs from '../../components/CoursesTabs.vue'
+import ActivityFilter from '../../components/ActivityFilter.vue'
+import { useActivityFilterStore } from '../../stores/activityFilter'
 import ReturnHandoverReview from '../../components/admin/ReturnHandoverReview.vue'
+import DischargeReturns from '../../components/admin/DischargeReturns.vue'
 import http, { apiErrorMessage } from '../../bootstrap/axios'
+import { useAuthStore } from '../../stores/auth'
 import { useToastStore } from '../../stores/toasts'
 import { dateTime, money } from '../../utils/format'
 import { confirmDialog } from '../../composables/useDialog'
 
 const router = useRouter()
+const auth = useAuthStore()
 const toasts = useToastStore()
+// Remise confirmée par le client (QR code) : réglage de l'entreprise, activé par défaut
+const withQr = computed(() => !!auth.user?.company?.return_confirmation)
 const candidates = ref([])
 const slips = ref([])
 const couriers = ref([])
@@ -102,18 +120,38 @@ const candidateCount = computed(() => candidates.value.reduce((s, g) => s + g.or
 const selectedOf = (g) => g.orders.filter((o) => selected.value.includes(o.id)).map((o) => o.id)
 const holderCount = (g, courierId) => g.orders.filter((o) => o.held_by?.id === courierId).length
 
+// Activité choisie au-dessus (commune aux écrans Courses)
+const activityFilter = useActivityFilterStore()
+watch(() => activityFilter.current, () => load())
+
 async function load() {
-  const { data } = await http.get('/return-slips')
+  const { data } = await http.get('/return-slips', { params: activityFilter.current ? { activity: activityFilter.current } : {} })
   candidates.value = data.candidates
   slips.value = data.data
-  // Par défaut : tous les colis cochés, livreur qui en a déjà le plus en main
-  selected.value = data.candidates.flatMap((g) => g.orders.map((o) => o.id))
+  // Par défaut : les colis pas encore confiés cochés, livreur qui en a déjà le plus en main
+  selected.value = data.candidates.flatMap((g) => g.orders.filter((o) => !o.return_courier).map((o) => o.id))
   for (const g of data.candidates) {
     if (courierFor[g.merchant.id]) continue
     const holders = g.orders.filter((o) => o.held_by).map((o) => o.held_by.id)
     if (holders.length) courierFor[g.merchant.id] = holders.sort((a, b) => holders.filter((x) => x === b).length - holders.filter((x) => x === a).length)[0]
   }
   loaded.value = true
+}
+
+// Confier les colis cochés au livreur choisi, sans bon : missions de retour, remise en une fois chez le client
+async function assign(g) {
+  busy.value = true
+  try {
+    const { data } = await http.post('/return-slips/assign', { merchant_id: g.merchant.id, courier_id: courierFor[g.merchant.id], order_ids: selectedOf(g) })
+    const name = couriers.value.find((c) => c.id === courierFor[g.merchant.id])?.name || 'le livreur'
+    const n = data.data.assigned
+    toasts.success(`${n} colis confié${n > 1 ? 's' : ''} à ${name}.${withQr.value ? ` Chez ${g.merchant.business_name}, il fera scanner son QR code.` : ''}`)
+    await load()
+  } catch (e) {
+    toasts.error(apiErrorMessage(e))
+  } finally {
+    busy.value = false
+  }
 }
 
 async function create(g) {

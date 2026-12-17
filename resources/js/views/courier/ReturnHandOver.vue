@@ -11,6 +11,12 @@
       <Icone nom="livre" taille="normale" class="inline" /> {{ slip.status_label }}<span v-if="slip.handed_at"> le {{ dateTime(slip.handed_at) }}, reçu par {{ slip.received_by_name }}</span>.
     </p>
 
+    <!-- Confirmation du client exigée : les colis du bon se remettent avec le QR code, comme les autres -->
+    <section v-else-if="withQr" class="m-card p-4 space-y-3">
+      <p class="text-slate-700">Le client confirme lui-même la remise : faites-lui scanner votre QR code pour tous ses colis, ceux de ce bon compris.</p>
+      <RouterLink :to="`/livreur/retour/${slip.merchant.id}`" class="m-btn bg-action text-white"><Icone nom="valider" />Remettre au client</RouterLink>
+    </section>
+
     <form v-else class="space-y-4" @submit.prevent="submit">
       <section class="space-y-2">
         <h2 class="font-semibold">Colis remis ({{ selected.length }} / {{ slip.orders.length }})</h2>
@@ -55,18 +61,21 @@
 
 <script setup>
 import Icone from '../../components/ui/Icone.vue'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import http, { apiErrorMessage } from '../../bootstrap/axios'
 import PhotoCapture from '../../components/mobile/PhotoCapture.vue'
 import SignaturePad from '../../components/mobile/SignaturePad.vue'
 import { currentPosition } from '../../composables/useGeolocation'
+import { useAuthStore } from '../../stores/auth'
 import { useToastStore } from '../../stores/toasts'
 import { dateTime, telLink } from '../../utils/format'
 
 const route = useRoute()
 const router = useRouter()
 const toasts = useToastStore()
+const auth = useAuthStore()
+const withQr = computed(() => !!auth.user?.company?.return_confirmation)
 const slip = ref(null)
 const selected = ref([])
 const form = reactive({ received_by_name: '', signature: null, photo: null })

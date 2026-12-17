@@ -29,6 +29,7 @@ class StorageContractController extends Controller
 
         $contracts = StorageContract::query()
             ->with(['merchant', 'hub', 'charges' => fn ($q) => $q->latest('period')->limit(6)])
+            ->withCount(['documents' => fn ($q) => $q->when($user->merchant_id, fn ($d) => $d->where('client_visible', true))])
             ->when($user->merchant_id, fn ($q) => $q->where('merchant_id', $user->merchant_id))
             ->when(! $user->merchant_id && $request->filled('merchant_id'), fn ($q) => $q->where('merchant_id', $request->integer('merchant_id')))
             ->orderByDesc('starts_on')

@@ -95,7 +95,7 @@ class ActivityOptions
     /**
      * Preuve de remise demandée au livreur pour une course : l'accusé imprimé sur l'étiquette demande sa photo.
      *
-     * @return array{proof_name: bool, proof_signature: bool, proof_photo: bool, receipt_label: bool}|null
+     * @return array{proof_name: bool, proof_signature: bool, proof_photo: bool, receipt_label: bool, discharge: bool}|null
      */
     public function proof(Order $order): ?array
     {
@@ -107,8 +107,10 @@ class ActivityOptions
         return [
             'proof_name' => (bool) $options['proof_name'],
             'proof_signature' => (bool) $options['proof_signature'],
-            'proof_photo' => (bool) ($options['proof_photo'] || $options['receipt_label']),
+            // Décharge demandée pour la course : sa photo, signée, valide la livraison
+            'proof_photo' => (bool) ($options['proof_photo'] || $options['receipt_label'] || $order->requires_discharge),
             'receipt_label' => (bool) $options['receipt_label'],
+            'discharge' => (bool) $order->requires_discharge,
         ];
     }
 

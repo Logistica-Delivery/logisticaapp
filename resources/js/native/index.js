@@ -5,6 +5,34 @@ export const nativeApp = import.meta.env.VITE_NATIVE_APP || null
 // Adresse du site auquel l'application parle (fixée à la compilation)
 const SITE_URL = (import.meta.env.VITE_APP_URL || 'https://app.logisticadelivery.com').replace(/\/$/, '')
 
+// Application de préproduction (« Jibiat Livreur (préprod) ») : code d'accès de la préproduction saisi au premier
+// lancement, gardé sur le téléphone et envoyé dans chaque appel (pas de cookie possible dans l'application)
+export const preprodBuild = !!nativeApp && import.meta.env.VITE_NATIVE_PREPROD === '1'
+const PREPROD_KEY = 'preprod-access'
+export const PREPROD_HEADER = 'X-Preprod-Access'
+
+export function preprodCode() {
+  if (!preprodBuild) return null
+  try {
+    return localStorage.getItem(PREPROD_KEY) || null
+  } catch {
+    return null
+  }
+}
+
+export function setPreprodCode(code) {
+  try {
+    if (code) localStorage.setItem(PREPROD_KEY, code)
+    else localStorage.removeItem(PREPROD_KEY)
+  } catch { /* stockage indisponible */ }
+}
+
+/** En-tête à joindre aux appels du site (application de préproduction seulement) */
+export function preprodHeaders() {
+  const code = preprodCode()
+  return code ? { [PREPROD_HEADER]: code } : {}
+}
+
 // Chaque application ne s'ouvre qu'aux comptes de son espace
 const APPS = {
   livreur: {

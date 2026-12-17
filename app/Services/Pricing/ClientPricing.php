@@ -15,6 +15,7 @@ use App\Models\Merchant;
 use App\Models\Order;
 use App\Models\Zone;
 use App\Services\Orders\ActivityOptions;
+use App\Services\Orders\OrderService;
 use App\Support\Money;
 
 /**
@@ -31,6 +32,11 @@ use App\Support\Money;
  * Au-delà de 5 kg, chaque kilogramme commencé est facturé en plus.
  * Plusieurs plis ou chèques remis ensemble (shipment_quantity) : chacun compte (forfait, lot) et se facture,
  * ou la course compte une fois, au choix de l'administrateur (quantity_billing, entreprise ou contrat).
+ * Plusieurs colis remis ensemble : facturés comme un seul colis ; les 5 kg et les kilos en plus portent sur
+ * leur poids total (weight_kg).
+ * Distribution, plusieurs types dans la même course (shipment_contents : chèques, plis, colis) : chaque type
+ * est tarifé avec sa règle (une ligne de facturation par type, pricing_details.billing.lines), la course
+ * porte la somme ; la facture du mois lit les lignes (entries()).
  */
 class ClientPricing
 {
@@ -47,6 +53,11 @@ class ClientPricing
     {
         if (! $activity->isBilled()) {
             return null;
+        }
+        // Distribution : chèques, plis et colis dans la même course, une ligne de facturation par type
+        $contents = $activity === Activity::Distribution ? OrderService::contents($data['shipment_contents'] ?? null) : [];
+        if (count($contents) > 1) {
+            return $this->contents($merchant, $activity, $pickupZone, $deliveryZone, $data, $contents);
         }
         $weight = isset($data['weight_kg']) && $data['weight_kg'] !== '' ? (float) $data['weight_kg'] : null;
         // MAD : le type d'envoi et le nombre sont indiqués pour le livreur, la facturation ne change pas
@@ -102,8 +113,96 @@ class ClientPricing
     }
 
     /**
+     * Course de distribution à plusieurs types d'envoi : chaque type tarifé avec sa règle (le poids, total, va
+     * aux colis, sinon aux plis), puis réunis. La course porte la somme des montants et des envois comptés ; sa
+     * base est celle du premier pli ou colis (le chèque est toujours à l'unité).
+     *
+     * @param  array<string, mixed>  $data
+     * @param  list<array{type: string, quantity: int}>  $contents
+     * @return array<string, mixed>
+     */
+    private function contents(Merchant $merchant, Activity $activity, Zone $pickupZone, Zone $deliveryZone, array $data, array $contents): array
+    {
+        $types = array_column($contents, 'type');
+        $weighted = in_array(ShipmentType::Colis->value, $types, true) ? ShipmentType::Colis->value
+            : (in_array(ShipmentType::Pli->value, $types, true) ? ShipmentType::Pli->value : null);
+
+        $parts = [];
+        $lines = [];
+        foreach ($contents as $content) {
+            $part = $this->price($merchant, $activity, $pickupZone, $deliveryZone, [
+                ...$data,
+                'shipment_contents' => null,
+                'shipment_type' => $content['type'],
+                'shipment_quantity' => $content['quantity'],
+                'weight_kg' => $content['type'] === $weighted ? ($data['weight_kg'] ?? null) : null,
+            ]);
+            $parts[] = $part;
+            $lines[] = [...$part['pricing_details']['billing'], 'type' => $content['type'], 'quantity' => $content['quantity']];
+        }
+
+        $main = collect($parts)->first(fn (array $p) => $p['billing_basis'] !== 'cheque') ?? $parts[0];
+        $billing = $main['pricing_details']['billing'];
+        $amount = (int) array_sum(array_column($lines, 'amount'));
+        $units = (int) array_sum(array_column($lines, 'units'));
+
+        return [
+            ...$main,
+            'pricing_details' => [
+                'billing' => [
+                    ...$billing,
+                    'label' => implode(' · ', array_map(fn (array $l) => self::contentLabel($l['type'], (int) $l['quantity']).' : '.$l['label'], $lines)),
+                    'amount' => $amount,
+                    'extra_kg' => (int) array_sum(array_column($lines, 'extra_kg')),
+                    'units' => $units,
+                    'lines' => $lines,
+                ],
+                'surcharges' => [],
+            ],
+            'shipment_type' => ShipmentType::from($contents[0]['type']),
+            'billing_amount' => $amount,
+            'billing_units' => $units,
+        ];
+    }
+
+    /** « 3 plis », « 1 chèque », « 2 colis » */
+    public static function contentLabel(string $type, int $quantity): string
+    {
+        $plural = ['pli' => 'plis', 'cheque' => 'chèques', 'colis' => 'colis'][$type] ?? $type;
+
+        return $quantity > 1 ? "{$quantity} {$plural}" : '1 '.mb_strtolower(ShipmentType::from($type)->label());
+    }
+
+    /**
+     * Lignes de facturation d'une course : une par type d'envoi (course de distribution à plusieurs types), sinon
+     * la course elle-même. Chaque ligne est une copie de la course avec la base, le montant, les envois comptés
+     * et le détail de son type : la facture et le décompte du forfait les lisent comme des courses.
+     *
+     * @return list<Order>
+     */
+    public static function entries(Order $order): array
+    {
+        $lines = $order->pricing_details['billing']['lines'] ?? null;
+        if (! is_array($lines) || count($lines) < 2) {
+            return [$order];
+        }
+
+        return array_map(function (array $line) use ($order) {
+            $entry = clone $order;
+            $entry->forceFill([
+                'billing_basis' => $line['basis'] ?? null,
+                'billing_amount' => (int) ($line['amount'] ?? 0),
+                'billing_units' => max(1, (int) ($line['units'] ?? 1)),
+                'pricing_details' => [...($order->pricing_details ?? []), 'billing' => $line],
+            ]);
+
+            return $entry;
+        }, array_values($lines));
+    }
+
+    /**
      * Envois comptés et facturés pour la course : le nombre de plis ou de chèques (facturés par pli), ou 1
-     * (facturé à la course, ou colis).
+     * (facturé à la course, ou colis : plusieurs colis comptent pour un, leur poids total fait le supplément).
      *
      * @param  array<string, mixed>  $data
      */

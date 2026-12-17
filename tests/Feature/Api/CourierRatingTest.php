@@ -177,14 +177,14 @@ class CourierRatingTest extends TestCase
     public function test_the_recipient_rates_from_the_tracking_page_when_allowed(): void
     {
         $order = $this->delivered();
-        $this->getJson("/api/v1/tracking/{$order->tracking_code}")->assertJsonPath('data.rating_open', false);
-        $this->postJson("/api/v1/tracking/{$order->tracking_code}/rating", ['stars' => 5, 'delivery_code' => $order->delivery_code])->assertUnprocessable();
+        $this->getJson("/api/v1/tracking/{$order->trackingKey()}")->assertJsonPath('data.rating_open', false);
+        $this->postJson("/api/v1/tracking/{$order->trackingKey()}/rating", ['stars' => 5, 'delivery_code' => $order->delivery_code])->assertUnprocessable();
 
         $this->settings(['recipient_rating' => true]);
-        $this->getJson("/api/v1/tracking/{$order->tracking_code}")->assertJsonPath('data.rating_open', true);
-        $this->postJson("/api/v1/tracking/{$order->tracking_code}/rating", ['stars' => 5, 'delivery_code' => '0000'])->assertUnprocessable()->assertJsonValidationErrors('delivery_code');
-        $this->postJson("/api/v1/tracking/{$order->tracking_code}/rating", ['stars' => 5, 'delivery_code' => $order->delivery_code, 'comment' => 'Parfait'])->assertCreated();
-        $this->postJson("/api/v1/tracking/{$order->tracking_code}/rating", ['stars' => 1, 'delivery_code' => $order->delivery_code])->assertUnprocessable();
+        $this->getJson("/api/v1/tracking/{$order->trackingKey()}")->assertJsonPath('data.rating_open', true);
+        $this->postJson("/api/v1/tracking/{$order->trackingKey()}/rating", ['stars' => 5, 'delivery_code' => '0000'])->assertUnprocessable()->assertJsonValidationErrors('delivery_code');
+        $this->postJson("/api/v1/tracking/{$order->trackingKey()}/rating", ['stars' => 5, 'delivery_code' => $order->delivery_code, 'comment' => 'Parfait'])->assertCreated();
+        $this->postJson("/api/v1/tracking/{$order->trackingKey()}/rating", ['stars' => 1, 'delivery_code' => $order->delivery_code])->assertUnprocessable();
         $this->assertSame('recipient', CourierRating::sole()->source);
     }
 

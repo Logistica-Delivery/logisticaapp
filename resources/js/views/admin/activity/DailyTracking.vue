@@ -14,52 +14,53 @@
       <RouterLink to="/admin/activite/mural" class="btn-secondary">Écran mural</RouterLink>
     </div>
 
-    <!-- Activité : e-commerce, distribution, MAD (comptes limités : leurs activités seulement) -->
-    <div v-if="activityChoices.length > 1" class="flex flex-wrap gap-2" role="group" aria-label="Activité">
-      <button
-        v-for="a in [{ value: '', label: 'Toutes' }, ...activityChoices]" :key="a.value" type="button" :aria-pressed="activity === a.value"
-        :class="['rounded-full px-3 py-1.5 text-sm font-medium', activity === a.value ? 'bg-slate-900 text-white' : 'bg-white ring-1 ring-slate-300 text-slate-700']"
-        @click="setActivity(a.value)"
-      >{{ a.label }}</button>
-    </div>
-
-    <!-- Chiffres de l'équipe -->
-    <div class="grid grid-cols-2 lg:grid-cols-6 gap-3">
-      <div class="card p-3">
-        <p class="text-sm text-slate-600">{{ isToday ? 'Livreurs actifs' : isFuture ? 'Livreurs prévus' : 'Livreurs au travail' }}</p>
+    <!-- Chiffres de l'équipe : aujourd'hui en mission, libres, livrées, échecs, fin estimée, argent en main -->
+    <div :class="['grid grid-cols-2 gap-3 sm:grid-cols-3', stacked ? '' : '2xl:grid-cols-6']">
+      <template v-if="isToday">
+        <button type="button" :class="['card p-3 text-left', f.state === 'mission' ? 'ring-2 ring-blue-500' : '']" :aria-pressed="f.state === 'mission'" @click="toggleState('mission')">
+          <p class="text-sm text-slate-600">En mission</p>
+          <p class="text-2xl font-bold text-blue-700">{{ byState.mission }} <span class="text-sm font-normal text-slate-600">sur {{ totals.couriers ?? '—' }}</span></p>
+        </button>
+        <button type="button" :class="['card p-3 text-left border-emerald-200', f.state === 'available' ? 'ring-2 ring-emerald-500' : '']" :aria-pressed="f.state === 'available'" @click="toggleState('available')">
+          <p class="text-sm text-emerald-800">Libres maintenant</p>
+          <p class="text-2xl font-bold text-emerald-700">{{ byState.available }}</p>
+        </button>
+      </template>
+      <div v-else class="card p-3">
+        <p class="text-sm text-slate-600">{{ isFuture ? 'Livreurs prévus' : 'Livreurs au travail' }}</p>
         <p class="text-2xl font-bold">{{ totals.active ?? '—' }} <span class="text-sm font-normal text-slate-600">sur {{ totals.couriers ?? '—' }}</span></p>
       </div>
       <div class="card p-3">
-        <p class="text-sm text-slate-600">{{ isFuture ? 'Livraisons prévues' : 'Livrés' }}</p>
+        <p class="text-sm text-slate-600">{{ isFuture ? 'Livraisons prévues' : 'Livrées' }}</p>
         <p v-if="isFuture" class="text-2xl font-bold">{{ totals.deliveries ?? '—' }}</p>
-        <p v-else class="text-2xl font-bold text-emerald-700">{{ totals.delivered ?? '—' }} <span class="text-sm font-normal text-slate-600">sur {{ totals.deliveries ?? '—' }}</span></p>
+        <template v-else>
+          <p class="text-2xl font-bold">{{ totals.delivered ?? '—' }} <span class="text-sm font-normal text-slate-600">/ {{ totals.deliveries ?? '—' }}</span></p>
+          <div class="mt-1 h-2 rounded-full bg-slate-200" role="progressbar" :aria-valuenow="totals.progress || 0" aria-valuemin="0" aria-valuemax="100" aria-label="Avancement de la journée">
+            <div class="h-2 rounded-full bg-emerald-700" :style="{ width: `${totals.progress || 0}%` }" />
+          </div>
+        </template>
         <!-- Distribution : plis et chèques comptés un à un -->
-        <p v-if="totals.units_total > totals.deliveries" class="text-xs text-slate-600">{{ isFuture ? totals.units_total : `${totals.units_done} plis sur ${totals.units_total}` }}{{ isFuture ? ' plis' : '' }}</p>
-      </div>
-      <div v-if="!isFuture" class="card p-3">
-        <p class="text-sm text-slate-600">Taux de réussite</p>
-        <p class="text-2xl font-bold">{{ pct(totals.success_rate) }}</p>
-        <p v-if="totals.habit_success_rate !== null && totals.habit_success_rate !== undefined" class="text-xs text-slate-600">habituel {{ totals.habit_success_rate }} %</p>
+        <p v-if="totals.units_total > totals.deliveries" class="text-xs text-slate-600">{{ isFuture ? `${totals.units_total} plis` : `${totals.units_done} plis sur ${totals.units_total}` }}</p>
       </div>
       <div v-if="!isFuture" class="card p-3">
         <p class="text-sm text-slate-600">Échecs</p>
         <p :class="['text-2xl font-bold', totals.failed ? 'text-red-700' : '']">{{ totals.failed ?? '—' }}</p>
+        <p v-if="totals.success_rate !== null && totals.success_rate !== undefined" class="text-xs text-slate-600">réussite {{ pct(totals.success_rate) }}<template v-if="totals.habit_success_rate !== null && totals.habit_success_rate !== undefined"> · habituel {{ totals.habit_success_rate }} %</template></p>
       </div>
-      <div v-if="isToday" :class="['card p-3', totals.late_end ? 'bg-orange-50 border-orange-200' : '']">
-        <p :class="['text-sm', totals.late_end ? 'text-orange-800' : 'text-slate-600']">{{ closesAt ? `Risquent de finir après ${closesAt}` : 'Colis en main' }}</p>
-        <p :class="['text-2xl font-bold', totals.late_end ? 'text-orange-800' : '']">{{ closesAt ? `${totals.late_end || 0} livreur${totals.late_end > 1 ? 's' : ''}` : (totals.in_hand ?? '—') }}</p>
-      </div>
-      <div v-if="isToday" class="card p-3">
-        <p class="text-sm text-slate-600">Fin de journée estimée</p>
+      <div v-if="isToday" :class="['card p-3', totals.late_end ? 'bg-amber-50 border-amber-200' : '']">
+        <p class="text-sm text-slate-600">Fin estimée</p>
         <p class="text-2xl font-bold">{{ totals.estimated_end ? time(totals.estimated_end) : '—' }}</p>
-        <div class="mt-1 h-2 rounded-full bg-slate-200" role="progressbar" :aria-valuenow="totals.progress || 0" aria-valuemin="0" aria-valuemax="100" aria-label="Avancement de la journée">
-          <div class="h-2 rounded-full bg-emerald-700" :style="{ width: `${totals.progress || 0}%` }" />
-        </div>
+        <p v-if="totals.late_end && closesAt" class="text-xs font-semibold text-amber-800">{{ totals.late_end }} livreur{{ totals.late_end > 1 ? 's' : '' }} après {{ closesAt }}</p>
+      </div>
+      <div v-if="isToday" :class="['card p-3', cashInHand ? 'bg-amber-50 border-amber-200' : '']">
+        <p class="text-sm text-slate-600">Argent chez les livreurs</p>
+        <p class="text-2xl font-bold">{{ money(cashInHand) }}</p>
+        <p class="text-xs text-slate-600">{{ totals.in_hand ?? 0 }} colis en main</p>
       </div>
     </div>
 
     <!-- Colis des jours précédents encore à faire : à part, hors avancement du jour -->
-    <div v-if="isToday && totals.late_before" class="flex flex-wrap items-center gap-3 rounded-lg border border-orange-200 bg-orange-50 p-3 text-sm text-orange-900" role="status">
+    <div v-if="isToday && totals.late_before" class="flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
       <span class="flex-1"><b>{{ totals.late_before }} colis en retard d'avant</b> : prévus les jours précédents, encore chez les livreurs. Ils ne comptent pas dans l'avancement du jour.</span>
       <button type="button" class="btn-secondary" @click="f.state = f.state === 'late' ? '' : 'late'">{{ f.state === 'late' ? 'Voir tous les livreurs' : 'Voir les livreurs concernés' }}</button>
     </div>
@@ -87,32 +88,25 @@
 
     <!-- Filtres -->
     <div class="flex flex-wrap items-end gap-3">
-      <div class="flex-1 min-w-[12rem]">
+      <div :class="['flex-1 min-w-[12rem]', stacked ? 'sm:max-w-xs' : '']">
         <label class="label" for="act-search">Chercher un livreur</label>
         <input id="act-search" v-model="f.search" type="search" class="input" placeholder="Nom ou téléphone">
       </div>
-      <div>
-        <label class="label" for="act-state">État</label>
-        <select id="act-state" v-model="f.state" class="input w-auto">
-          <option value="">Tous</option>
-          <template v-if="isToday">
-            <option value="mission">En mission</option>
-            <option v-if="totals.mad" value="mad">En MAD ({{ totals.mad }})</option>
-            <option value="available">Disponibles</option>
-            <option value="offline">Hors service</option>
-            <option value="watch">À surveiller ({{ totals.watched || 0 }})</option>
-            <option v-if="totals.late_before" value="late">Retards d'avant</option>
-          </template>
-          <option v-else-if="isFuture" value="planned">Ont des missions prévues</option>
-          <option v-else value="done">Ont travaillé</option>
-        </select>
+      <div class="flex flex-wrap items-center gap-2" role="group" aria-label="État des livreurs">
+        <button
+          v-for="o in stateChips" :key="o.value" type="button"
+          :class="['rounded-full px-3 py-1.5 text-sm ring-1', f.state === o.value ? 'bg-[var(--admin-color,#0f172a)] font-semibold text-white ring-transparent' : (o.cls || 'bg-white ring-slate-300')]"
+          :aria-pressed="f.state === o.value" @click="f.state = o.value"
+        >
+          {{ o.label }}<template v-if="o.count !== undefined"> · {{ o.count }}</template>
+        </button>
       </div>
       <div v-if="zones.length">
         <label class="label" for="act-zone">Zone</label>
-        <select id="act-zone" v-model="f.zone" class="input w-auto">
-          <option value="">Toutes</option>
-          <option v-for="z in zones" :key="z" :value="z">{{ z }}</option>
-        </select>
+        <SearchSelect
+          id="act-zone" v-model="f.zone" input-class="input w-auto min-w-[12rem]" placeholder="Toutes" search-placeholder="Commune, quartier…"
+          :options="zones.map((z) => ({ value: z, label: z }))"
+        />
       </div>
       <div>
         <label class="label" for="act-sort">Trier</label>
@@ -126,7 +120,7 @@
       </div>
     </div>
 
-    <div :class="['grid gap-4', selected ? 'xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]' : '']">
+    <div :class="['grid gap-4', selected && !stacked ? 'xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]' : '']">
       <!-- Vue d'ensemble : un livreur par ligne (la carte est dans l'onglet « Carte ») -->
       <div class="card self-start overflow-x-auto">
         <p v-if="!loaded" class="p-4 text-slate-600">Chargement…</p>
@@ -134,8 +128,8 @@
         <table v-else class="stack-table w-full text-sm">
           <thead class="bg-slate-50 text-left text-xs uppercase text-slate-600">
             <tr>
-              <th class="min-w-[14rem] p-2">Livreur</th>
-              <th class="min-w-[9rem] p-2">Livraisons</th>
+              <th :class="['p-2', stacked ? 'min-w-[11rem]' : 'min-w-[14rem]']">Livreur</th>
+              <th :class="['p-2', stacked ? 'min-w-[7rem]' : 'min-w-[9rem]']">Livraisons</th>
               <th class="p-2">Ramassages</th>
               <th v-if="!isFuture" class="p-2 text-right">Échecs</th>
               <th v-if="isToday" class="p-2 text-right">En main</th>
@@ -146,7 +140,7 @@
           <tbody class="divide-y">
             <tr
               v-for="c in visible" :key="c.id"
-              :class="['cursor-pointer hover:bg-slate-50', c.flags.length ? 'bg-orange-50/70' : '', selected?.id === c.id ? '!bg-emerald-50 shadow-[inset_4px_0_0_#047857]' : '']"
+              :class="['cursor-pointer hover:bg-slate-50', c.flags.length ? 'bg-amber-50/70' : '', selected?.id === c.id ? '!bg-emerald-50 shadow-[inset_4px_0_0_#047857]' : '']"
               :aria-selected="selected?.id === c.id" @click="select(c)"
             >
               <td data-label="Livreur" class="p-2">
@@ -162,11 +156,11 @@
                 <!-- Mise à disposition : chez quel client, horaire, courses faites pour lui -->
                 <p v-if="c.mad" class="mt-0.5 text-xs text-violet-900">MAD chez <b>{{ c.mad.merchant }}</b><template v-if="c.mad.from"> · {{ c.mad.from }}–{{ c.mad.to }}</template><template v-if="c.mad.total"> · {{ c.mad.done }} / {{ c.mad.total }}</template><template v-if="isToday && !c.mad.reserved_now"> · pas en ce moment</template></p>
                 <p v-if="c.objective" class="mt-0.5 text-xs text-violet-800">Prime {{ money(c.objective.amount) }} : {{ Math.min(c.objective.value, c.objective.threshold) }} / {{ c.objective.threshold }}</p>
-                <p v-if="c.flags.length" class="mt-0.5 text-xs font-semibold text-orange-800"><Icone nom="alerte" taille="petite" class="inline" /> {{ c.flags.join(' · ') }}</p>
+                <p v-if="c.flags.length" class="mt-0.5 text-xs font-semibold text-amber-800"><Icone nom="alerte" taille="petite" class="inline" /> {{ c.flags.join(' · ') }}</p>
               </td>
               <td data-label="Livraisons" class="p-2">
                 <template v-if="c.deliveries.total">
-                  <div class="flex items-baseline justify-between gap-2 text-xs"><b class="text-sm">{{ c.deliveries.done }} / {{ c.deliveries.total }}</b><span v-if="c.late_before" class="text-orange-700">+{{ c.late_before }} d'avant</span></div>
+                  <div class="flex items-baseline justify-between gap-2 text-xs"><b class="text-sm">{{ c.deliveries.done }} / {{ c.deliveries.total }}</b><span v-if="c.late_before" class="text-amber-700">+{{ c.late_before }} d'avant</span></div>
                   <div class="mt-1 h-1.5 rounded-full bg-slate-200"><div :class="['h-1.5 rounded-full', barColor(c)]" :style="{ width: `${share(c.deliveries)}%` }" /></div>
                   <div v-if="c.deliveries.units_total > c.deliveries.total" class="mt-0.5 text-xs text-slate-600">{{ c.deliveries.units_done }} / {{ c.deliveries.units_total }} plis</div>
                   <div v-if="paceLine(c)" class="mt-0.5 text-xs text-slate-600">{{ paceLine(c) }}</div>
@@ -180,11 +174,12 @@
                 <span v-else class="text-slate-500">—</span>
               </td>
               <td v-if="!isFuture" data-label="Fin" class="whitespace-nowrap p-2 text-xs">
-                <template v-if="c.remaining && c.estimated_end"><b :class="c.late_end ? 'text-orange-800' : ''">{{ time(c.estimated_end) }}</b><span v-if="c.late_end" class="block text-orange-800">après {{ closesAt }}</span></template>
+                <template v-if="c.remaining && c.estimated_end"><b :class="c.late_end ? 'text-amber-800' : ''">{{ time(c.estimated_end) }}</b><span v-if="c.late_end" class="block text-amber-800">après {{ closesAt }}</span></template>
                 <template v-else-if="!c.remaining && c.estimated_end"><span class="text-emerald-700"><Icone nom="valider" taille="petite" class="inline" /> {{ time(c.estimated_end) }}</span></template>
                 <template v-else>—</template>
               </td>
-              <td class="whitespace-nowrap p-2 text-right" @click.stop>
+              <!-- Écran d'ensemble (colonne plus étroite) : « Faire le point » passe sous les boutons -->
+              <td :class="['p-2 text-right', stacked ? 'w-24' : 'whitespace-nowrap']" @click.stop>
                 <a v-if="c.phone" :href="telLink(c.phone)" class="inline-grid h-8 w-8 place-items-center rounded-lg border border-slate-300 hover:bg-slate-100" :title="`Appeler ${c.name}`" :aria-label="`Appeler ${c.name}`"><Icone nom="appeler" taille="petite" /></a>
                 <RouterLink :to="{ path: '/admin/activite/carte', query: { livreur: c.id, date: day } }" class="ml-1 inline-grid h-8 w-8 place-items-center rounded-lg border border-slate-300 hover:bg-slate-100" :title="`${c.name} sur la carte`" :aria-label="`${c.name} sur la carte`"><Icone nom="carte" taille="petite" /></RouterLink>
                 <RouterLink v-if="isToday && !c.remaining && (c.cash_in_hand > 0 || c.parcels_in_hand > 0) && auth.can('finance.manage')" :to="{ path: '/admin/caisse', query: { verser: c.id } }" class="ml-1 text-xs font-semibold text-emerald-700 hover:underline">Faire le point</RouterLink>
@@ -218,7 +213,7 @@
             <div class="rounded-lg bg-slate-50 p-2"><p class="text-slate-600">{{ isToday ? 'Colis en main' : 'Échecs' }}</p><p class="text-lg font-bold">{{ isToday ? selected.parcels_in_hand : selected.failed }}</p></div>
             <div class="rounded-lg bg-slate-50 p-2"><p class="text-slate-600">{{ isToday ? 'Argent en main' : 'Réussite' }}</p><p class="text-lg font-bold">{{ isToday ? money(selected.cash_in_hand) : pct(selected.success_rate) }}</p></div>
           </div>
-          <p v-if="selected.flags.length" class="rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-900"><Icone nom="alerte" taille="petite" class="inline" /> {{ selected.flags.join(' · ') }}</p>
+          <p v-if="selected.flags.length" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><Icone nom="alerte" taille="petite" class="inline" /> {{ selected.flags.join(' · ') }}</p>
 
           <!-- Consigne au livreur, rattachée à une de ses missions en cours -->
           <form v-if="consigne.open" class="rounded-lg bg-slate-50 p-3 space-y-2" @submit.prevent="sendConsigne">
@@ -253,7 +248,7 @@
                   </td>
                   <td data-label="Course" class="p-2">
                     <RouterLink :to="`/admin/courses/${m.order_id}`" class="font-mono text-xs text-blue-700 hover:underline">{{ m.tracking_code }}</RouterLink>
-                    <span v-if="m.from_before" class="mr-1 rounded-full bg-orange-100 px-1.5 text-xs font-semibold text-orange-900">prévu le {{ shortDay(m.delivery_day) }}</span>
+                    <span v-if="m.from_before" class="mr-1 rounded-full bg-amber-100 px-1.5 text-xs font-semibold text-amber-900">prévu le {{ shortDay(m.delivery_day) }}</span>
                     <span v-if="m.out_of_delay" class="mr-1 rounded-full bg-rose-100 px-1.5 text-xs font-semibold text-rose-900">hors délai</span>
                     <span v-if="m.activity !== 'ecommerce'" :class="['mr-1 rounded-full px-1.5 text-xs font-semibold', m.activity === 'mad' ? 'bg-violet-100 text-violet-900' : 'bg-blue-100 text-blue-900']">{{ m.activity === 'mad' ? 'MAD' : 'Distribution' }}<template v-if="m.units > 1"> · {{ m.units }} plis</template></span>
                     {{ m.type_label }} · {{ m.merchant }}<template v-if="m.zone"> · {{ m.zone }}</template><template v-if="m.recipient"> · {{ m.recipient }}</template>
@@ -312,9 +307,11 @@ import { downloadCsv } from '../../../components/stats/chart'
 import { useAuthStore } from '../../../stores/auth'
 import { useToastStore } from '../../../stores/toasts'
 import { money, telLink, whatsappLink } from '../../../utils/format'
-import { myActivities } from '../../../utils/activities'
+import SearchSelect from '../../../components/SearchSelect.vue'
+import { useActivityFilterStore } from '../../../stores/activityFilter'
 
-defineProps({ embedded: { type: Boolean, default: false } })
+// stacked : écran d'ensemble (Activité des livreurs) : le détail d'un livreur s'ouvre sous la liste
+const props = defineProps({ embedded: { type: Boolean, default: false }, stacked: { type: Boolean, default: false } })
 
 const auth = useAuthStore()
 const toasts = useToastStore()
@@ -344,7 +341,7 @@ const Progress = defineComponent({
   setup(props) {
     return () => {
       const pct = props.total ? Math.round((100 * props.done) / props.total) : 0
-      const color = props.color || (pct === 100 ? 'bg-emerald-700' : props.warn ? 'bg-orange-600' : 'bg-emerald-600')
+      const color = props.color || (pct === 100 ? 'bg-emerald-700' : props.warn ? 'bg-amber-600' : 'bg-emerald-600')
       return h('div', { class: 'flex items-center gap-2 text-sm' }, [
         h('span', { class: 'w-40 shrink-0' }, `${props.label} ${props.done} / ${props.total}`),
         h('div', { class: 'h-2 flex-1 rounded-full bg-slate-200', role: 'progressbar', 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': props.label },
@@ -363,9 +360,10 @@ const isFuture = ref(false)
 // Réassigner : aujourd'hui et les jours à venir
 const canAct = computed(() => isToday.value || isFuture.value)
 const closesAt = ref(null)
-// Activité suivie (?activite=) : e-commerce, distribution, MAD ; seulement celles du compte
-const activityChoices = computed(() => myActivities(auth.user).map((a) => ({ value: a.value, label: a.value === 'mad' ? 'MAD' : a.label })))
-const activity = ref(activityChoices.value.some((a) => a.value === route.query.activite) ? route.query.activite : '')
+// Activité suivie : choix commun aux écrans Courses (sous le titre) ; ?activite= dans l'adresse l'impose
+const activityFilter = useActivityFilterStore()
+if (route.query.activite) activityFilter.set(route.query.activite)
+const activity = computed(() => activityFilter.current)
 const lots = ref([])
 const couriers = ref([])
 const totals = ref({})
@@ -374,13 +372,30 @@ const selected = ref(null)
 const missions = ref([])
 const missionsLoading = ref(false)
 const f = reactive({ search: '', state: '', zone: '', sort: 'watch' })
+// Compteurs par état (aujourd'hui) et argent encore chez les livreurs
+const byState = computed(() => couriers.value.reduce((n, c) => ({ ...n, [c.state]: (n[c.state] || 0) + 1 }), { mission: 0, mad: 0, available: 0, offline: 0 }))
+const cashInHand = computed(() => couriers.value.reduce((sum, c) => sum + (c.cash_in_hand || 0), 0))
+const toggleState = (state) => { f.state = f.state === state ? '' : state }
+const stateChips = computed(() => {
+  if (isFuture.value) return [{ value: '', label: 'Tous' }, { value: 'planned', label: 'Ont des missions prévues' }]
+  if (!isToday.value) return [{ value: '', label: 'Tous' }, { value: 'done', label: 'Ont travaillé' }]
+  return [
+    { value: '', label: 'Tous', count: couriers.value.length, cls: 'bg-white ring-slate-300' },
+    { value: 'watch', label: 'À surveiller', count: totals.value.watched || 0, cls: 'bg-amber-50 text-amber-900 ring-amber-300 font-semibold' },
+    { value: 'mission', label: 'En mission', count: byState.value.mission, cls: 'bg-blue-50 text-blue-900 ring-blue-200' },
+    ...(totals.value.mad ? [{ value: 'mad', label: 'En MAD', count: totals.value.mad, cls: 'bg-violet-50 text-violet-900 ring-violet-200' }] : []),
+    { value: 'available', label: 'Libres', count: byState.value.available, cls: 'bg-emerald-50 text-emerald-900 ring-emerald-200' },
+    { value: 'offline', label: 'Hors service', count: byState.value.offline, cls: 'bg-white text-slate-700 ring-slate-300' },
+    ...(totals.value.late_before ? [{ value: 'late', label: 'Retards d\'avant', cls: 'bg-white text-amber-800 ring-amber-300' }] : []),
+  ]
+})
 const consigne = reactive({ open: false, body: '', order_id: null, busy: false, error: '' })
 const reassign = reactive({ open: false, mission: null, courier_id: null, busy: false, error: '' })
 const detailEl = ref(null)
 let timer = null
 // Barre d'avancement des livraisons
 const share = (p) => (p.total ? Math.round((100 * p.done) / p.total) : 0)
-const barColor = (c) => (share(c.deliveries) === 100 ? 'bg-emerald-700' : c.flags.length ? 'bg-orange-600' : 'bg-emerald-600')
+const barColor = (c) => (share(c.deliveries) === 100 ? 'bg-emerald-700' : c.flags.length ? 'bg-amber-600' : 'bg-emerald-600')
 
 const norm = (v) => (v || '').toString().normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 const pct = (v) => (v === null || v === undefined ? '—' : `${v} %`)
@@ -465,10 +480,8 @@ function changeDay() {
   load()
 }
 
-function setActivity(value) {
-  activity.value = value
-  changeDay()
-}
+// Autre activité choisie sous le titre
+watch(activity, () => changeDay())
 
 async function loadMissions(c) {
   missionsLoading.value = true
@@ -483,9 +496,9 @@ async function select(c) {
   selected.value = c
   consigne.open = false
   await loadMissions(c)
-  // Téléphone : le détail est sous la liste
+  // Téléphone ou écran d'ensemble : le détail est sous la liste
   await nextTick()
-  if (window.innerWidth < 1280) detailEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (props.stacked || window.innerWidth < 1280) detailEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 function unselect() {

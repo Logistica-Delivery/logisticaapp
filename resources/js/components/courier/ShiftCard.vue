@@ -34,7 +34,8 @@
   </div>
 
   <!-- Pointé : heure, et le parcours à suivre -->
-  <div v-else-if="state?.shift" class="rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-200 text-emerald-900">
+  <!-- Écran Mes missions (compact) : l'heure de pointage est dans la carte « Avant de partir », ici seulement le parcours -->
+  <div v-else-if="state?.shift && (!compact || state.place?.stops?.length)" class="rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-200 text-emerald-900">
     <p class="font-semibold"><Icone nom="livre" taille="normale" class="inline" /> Pointé à {{ hm(state.shift.clocked_in_at) }}<template v-if="state.shift.place_label"> · {{ state.shift.place_label }}</template></p>
     <p v-if="state.shift.late_minutes" class="text-sm">{{ state.shift.late_minutes }} min de retard</p>
     <p v-if="state.shift.method === 'manual'" class="text-sm">Pointé par {{ state.shift.recorded_by || 'l\'équipe' }}</p>
@@ -59,7 +60,8 @@ import http, { apiErrorMessage } from '../../bootstrap/axios'
 import { useToastStore } from '../../stores/toasts'
 import { directionsLink, distance, hm, meters } from '../../utils/shifts'
 
-const emit = defineEmits(['clocked'])
+defineProps({ compact: { type: Boolean, default: false } })
+const emit = defineEmits(['clocked', 'loaded'])
 const toasts = useToastStore()
 const state = ref(null)
 const busy = ref(false)
@@ -82,6 +84,7 @@ async function load() {
   } catch {
     state.value = null
   }
+  emit('loaded', state.value)
 }
 
 function startWatch() {
@@ -107,6 +110,7 @@ async function clockIn() {
     const p = position.value
     const { data } = await http.post('/courier/shift', p ? { lat: Number(p.lat.toFixed(7)), lng: Number(p.lng.toFixed(7)), accuracy: p.accuracy } : {})
     state.value = data.data
+    emit('loaded', state.value)
     toasts.success(data.message)
     emit('clocked', data.data.is_available)
   } catch (e) {

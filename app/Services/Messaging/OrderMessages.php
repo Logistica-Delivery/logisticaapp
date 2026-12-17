@@ -91,7 +91,7 @@ class OrderMessages
                             $order->recipient_name ?: 'cher client',
                             $merchant->business_name,
                             $order->delivery_code,
-                            $order->company->url('/suivi/'.$code),
+                            $order->company->url($order->trackingPath()),
                         ]);
                     }
                     break;
@@ -101,7 +101,7 @@ class OrderMessages
                     $merchant->business_name,
                     $order->cod_amount > 0 ? Money::format($order->cod_amount) : 'rien, déjà payé',
                     $order->delivery_code,
-                    $order->company->url('/suivi/'.$code),
+                    $order->company->url($order->trackingPath()),
                 ]);
                 break;
 

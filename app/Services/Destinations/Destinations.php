@@ -63,7 +63,7 @@ class Destinations
     public function prepare(Merchant $merchant, string $activity, array $data): array
     {
         $id = $data['destination_id'] ?? null;
-        if (! $this->settings->appliesTo($merchant->company, $activity) || ! empty($data['to_department_id'])) {
+        if (! $this->settings->appliesTo($merchant->company, $activity) || ! empty($data['to_department_id']) || ! empty($data['to_headquarters'])) {
             unset($data['destination_id']);
 
             return $data;

@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\Activity;
+use App\Enums\OrderStatus;
 use App\Enums\Permission;
 use App\Http\Controllers\Controller;
 use App\Models\Courier;
@@ -18,7 +20,7 @@ use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Bons de retour groupés par marchand.
+ * Retours aux clients : colis à rendre par client, confiés à un livreur avec ou sans bon de retour.
  */
 class ReturnSlipController extends Controller
 {
@@ -30,13 +32,16 @@ class ReturnSlipController extends Controller
     public function index(Request $request): JsonResponse
     {
         $this->authorizeDispatch($request);
+        $activity = $this->activity($request);
 
-        $candidates = $this->slips->candidates()->groupBy('merchant_id')->map(fn ($orders) => [
+        $candidates = $this->slips->candidates(null, $activity)->groupBy('merchant_id')->map(fn ($orders) => [
             'merchant' => $this->merchantData($orders->first()->merchant),
             'orders' => $orders->map(fn (Order $o) => $this->orderData($o))->values(),
         ])->values();
 
         $slips = ReturnSlip::with(['merchant', 'courier.user'])->withCount('orders')
+            // Activité choisie (écrans Courses) : les bons qui contiennent au moins un colis de cette activité
+            ->when($activity, fn ($q) => $q->whereHas('orders', fn ($o) => $o->where('activity', $activity)))
             ->where(fn ($q) => $q->where('status', ReturnSlip::OPEN)->orWhere('updated_at', '>=', now()->subDays(30)))
             ->latest('id')->limit(100)->get();
 
@@ -47,23 +52,48 @@ class ReturnSlipController extends Controller
     }
 
     /**
-     * Résumé pour la carte « Retours clients » : colis à rendre, à mettre sur un bon ou déjà confiés à un livreur.
+     * Résumé pour la carte « Retours clients » : colis à rendre, dont à confier à un livreur et déjà confiés
+     * (ou en route vers le client), sur un bon ou non.
      */
     public function count(Request $request): JsonResponse
     {
         $this->authorizeDispatch($request);
 
-        $waiting = $this->slips->candidates();
-        $onSlips = Order::query()->whereIn('return_slip_id', ReturnSlip::query()->where('status', ReturnSlip::OPEN)->select('id'));
-        $oldest = $waiting->map(fn (Order $o) => $o->status_changed_at ?? $o->updated_at)->filter()->min();
+        $activity = $this->activity($request);
+        $waiting = $this->slips->candidates(null, $activity);
+        $toAssign = $waiting->reject(fn (Order $o) => $o->status === OrderStatus::ReturnAssigned);
+        $assigned = $this->slips->assignedQuery()->when($activity, fn ($q) => $q->where('orders.activity', $activity))
+            ->get(['orders.id', 'orders.merchant_id']);
+        $oldest = $toAssign->map(fn (Order $o) => $o->status_changed_at ?? $o->updated_at)->filter()->min();
 
         return response()->json(['data' => [
-            'to_return' => $waiting->count() + (clone $onSlips)->count(),
-            'to_assign' => $waiting->count(),
-            'assigned' => (clone $onSlips)->count(),
-            'merchants' => $waiting->pluck('merchant_id')->merge((clone $onSlips)->pluck('merchant_id'))->unique()->count(),
+            'to_return' => $toAssign->count() + $assigned->count(),
+            'to_assign' => $toAssign->count(),
+            'assigned' => $assigned->count(),
+            'merchants' => $toAssign->pluck('merchant_id')->merge($assigned->pluck('merchant_id'))->unique()->count(),
             'oldest_days' => $oldest ? (int) $oldest->copy()->startOfDay()->diffInDays(today()) : null,
         ]]);
+    }
+
+    /**
+     * Confier à un livreur les colis à rendre d'un client, sans bon de retour : il les rapporte ensemble et les
+     * remet en une fois (QR code confirmé par le client).
+     */
+    public function assign(Request $request): JsonResponse
+    {
+        $this->authorizeDispatch($request);
+        $companyId = $request->user()->company_id;
+
+        $data = $request->validate([
+            'merchant_id' => ['required', 'integer', Rule::exists('merchants', 'id')->where('company_id', $companyId)],
+            'courier_id' => ['required', 'integer', Rule::exists('couriers', 'id')->where('company_id', $companyId)],
+            'order_ids' => ['required', 'array', 'min:1', 'max:200'],
+            'order_ids.*' => ['integer'],
+        ], [], ['merchant_id' => 'client', 'courier_id' => 'livreur', 'order_ids' => 'colis']);
+
+        $count = $this->slips->assign($request->user(), Merchant::findOrFail($data['merchant_id']), Courier::findOrFail($data['courier_id']), $data['order_ids']);
+
+        return response()->json(['data' => ['assigned' => $count]]);
     }
 
     public function store(Request $request): JsonResponse
@@ -242,5 +272,11 @@ class ReturnSlipController extends Controller
             'held_by' => $o->relationLoaded('holder') && $o->holder ? ['id' => $o->holder->id, 'name' => $o->holder->user?->name] : null,
             'return_courier' => $o->relationLoaded('returnCourier') && $o->returnCourier ? ['id' => $o->returnCourier->id, 'name' => $o->returnCourier->user?->name] : null,
         ];
+    }
+
+    /** Activité choisie dans les écrans Courses (vide : toutes) */
+    private function activity(Request $request): ?string
+    {
+        return $request->validate(['activity' => ['nullable', Rule::enum(Activity::class)]])['activity'] ?? null;
     }
 }

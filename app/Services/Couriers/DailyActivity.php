@@ -70,7 +70,7 @@ class DailyActivity
 
         $assignments = $this->ofDay(OrderAssignment::query()->whereIn('courier_id', $ids), $since, $until, $day, $isToday, $activity)
             ->with(['order' => fn ($q) => $q->withoutGlobalScopes()->select(['id', 'company_id', 'merchant_id', 'billing_plan_id', 'activity', 'shipment_type',
-                'shipment_quantity', 'delivery_scheduled_date', 'created_at', 'internal_due_at', 'status'])])
+                'shipment_quantity', 'shipment_contents', 'delivery_scheduled_date', 'created_at', 'internal_due_at', 'status'])])
             ->get(['id', 'courier_id', 'order_id', 'type', 'status', 'completed_at', 'unreachable_at', 'late_alerted_at'])
             ->groupBy('courier_id');
 
@@ -452,6 +452,11 @@ class DailyActivity
         }
 
         $type = $order->shipment_type instanceof ShipmentType ? $order->shipment_type->value : $order->shipment_type;
+        // Plusieurs types dans la course : plis et chèques un à un, les colis ensemble pour un
+        $contents = $order->shipment_contents ?? [];
+        if (self::activityOf($order) === 'distribution' && count($contents) > 1) {
+            return (int) array_sum(array_map(fn (array $c) => in_array($c['type'] ?? '', ['pli', 'cheque'], true) ? max(1, (int) ($c['quantity'] ?? 1)) : 1, $contents));
+        }
 
         return self::activityOf($order) === 'distribution' && in_array($type, ['pli', 'cheque'], true)
             ? max(1, (int) $order->shipment_quantity) : 1;

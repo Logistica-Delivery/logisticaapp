@@ -7,11 +7,14 @@ use App\Models\FieldEvent;
 use App\Models\Mechanic;
 use App\Models\Repair;
 use App\Models\RepairPurchase;
+use App\Models\SupplyItem;
+use App\Models\SupplyMovement;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleLog;
 use App\Notifications\FieldEventAlert;
 use App\Notifications\RepairAlert;
+use App\Services\Supplies\SupplyRoom;
 use App\Services\Workshop\RepairDispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -226,6 +229,40 @@ class WorkshopTest extends TestCase
         $this->assertSame([0, 17, 50], [$atelier['averages']['response'], $atelier['averages']['arrival'], $atelier['averages']['downtime']]);
         $file = $repair->files()->where('kind', 'after')->sole();
         $this->get("/api/v1/repairs/{$repair->id}/files/{$file->id}")->assertOk();
+    }
+
+    public function test_parts_of_the_mechanic_endowment_are_used_at_closing(): void
+    {
+        $room = app(SupplyRoom::class);
+        $pads = SupplyItem::create(['company_id' => $this->company->id, 'category' => 'part', 'name' => 'Plaquettes de frein', 'unit' => 'paire']);
+        $room->receive(null, $pads, 10, 2500);
+        $room->handOver(null, $pads, $this->near, 3);
+
+        $this->report();
+        $repair = $this->repair();
+        Sanctum::actingAs($this->near);
+        $this->postJson("/api/v1/mechanic/repairs/{$repair->id}/accept")->assertOk();
+        $this->postJson("/api/v1/mechanic/repairs/{$repair->id}/arrive", ['lat' => 5.35, 'lng' => -4.0])->assertOk();
+        $this->postJson("/api/v1/mechanic/repairs/{$repair->id}/start", ['category' => 'brakes', 'decision' => 'fixed'])->assertOk();
+
+        // Plus que sa dotation : rien n'est clôturé ni sorti
+        $this->postJson("/api/v1/mechanic/repairs/{$repair->id}/close", ['cause' => 'wear', 'supplies' => [['item_id' => $pads->id, 'quantity' => 4]]])
+            ->assertUnprocessable()->assertJsonPath('message', 'Plaquettes de frein : vous n\'en avez que 3 dans votre dotation.');
+        $this->assertSame(3, $room->heldBy($pads, $this->near));
+
+        $closed = $this->postJson("/api/v1/mechanic/repairs/{$repair->id}/close", [
+            'cause' => 'wear', 'courier_can_resume' => true,
+            'supplies' => [['item_id' => $pads->id, 'quantity' => 2]],
+            'parts' => [['label' => 'Collier de serrage', 'quantity' => 1, 'unit_price' => 300]],
+        ])->assertOk()->json('data');
+
+        $this->assertSame(5300, $closed['total']);
+        $this->assertSame(['part', 'supply'], array_column($closed['parts'], 'kind'));
+        $this->assertSame(['Plaquettes de frein', 2, 2500, 5000], [$closed['parts'][1]['label'], $closed['parts'][1]['quantity'], $closed['parts'][1]['unit_price'], $closed['parts'][1]['amount']]);
+        $this->assertSame(1, $room->heldBy($pads, $this->near));
+        $this->assertSame(5300, VehicleLog::where('vehicle_id', $this->moto->id)->sole()->amount);
+        $movement = SupplyMovement::where('type', 'consumption')->sole();
+        $this->assertSame([$repair->id, -2, 2500], [$movement->repair_id, $movement->quantity_change, $movement->unit_cost]);
     }
 
     public function test_towing_keeps_the_courier_stopped_and_warns_the_team(): void

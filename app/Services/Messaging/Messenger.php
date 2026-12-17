@@ -175,7 +175,8 @@ class Messenger
             'status' => MessageStatus::Queued,
         ]);
 
-        SendOutboundMessage::dispatch($message)->afterCommit();
+        // Connexion officielle pas branchée et numéro relié par QR code : le texte part par ce numéro
+        app(MessagesWhatsApp::class)->dispatch($message);
 
         return $message;
     }
@@ -273,6 +274,16 @@ class Messenger
         $copy = $message->replicate(['provider_message_id', 'error', 'attempts', 'sent_at', 'delivered_at', 'read_at', 'failed_at']);
         $copy->status = MessageStatus::Queued;
         $copy->fallback_for_id = null;
+
+        // Message automatique : repart par la connexion du moment (officielle ou QR code)
+        if ($copy->via === MessagesWhatsApp::VIA && $copy->recipient_type !== 'test') {
+            $copy->via = null;
+            $copy->save();
+            app(MessagesWhatsApp::class)->dispatch($copy);
+
+            return $copy;
+        }
+
         $copy->save();
 
         SendOutboundMessage::dispatch($copy)->afterCommit();

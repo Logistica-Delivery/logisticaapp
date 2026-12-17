@@ -8,7 +8,12 @@
       <p v-if="created.delivery?.scheduled_date && created.delivery.scheduled_date > today()" class="mt-1 text-sm text-slate-600">Elle est dans « Prévues plus tard » et passera dans « Aujourd'hui » le jour de la livraison.</p>
     </div>
     <div class="m-card divide-y divide-slate-100 text-left">
-      <div class="flex items-center justify-between gap-3 p-4"><span class="text-slate-600">N° de suivi</span><strong class="font-mono tracking-wider">{{ created.tracking_code }}</strong></div>
+      <div class="flex items-center justify-between gap-3 p-4"><span class="text-slate-600">N° de course</span><strong class="font-mono tracking-wider">{{ created.tracking_code }}</strong></div>
+      <!-- Distribution, plusieurs types d'envoi : une course par type -->
+      <div v-if="created.group?.length > 1" class="p-4">
+        <p class="text-slate-600">{{ created.group.length }} courses, une par type d'envoi</p>
+        <p v-for="g in created.group" :key="g.id" class="flex justify-between gap-3 text-sm"><span>{{ shipmentLabel(g) }}</span><strong class="font-mono tracking-wider">{{ g.tracking_code }}</strong></p>
+      </div>
       <div class="flex items-center justify-between gap-3 p-4">
         <span class="text-slate-600">Code de livraison<span class="block text-xs">à donner au destinataire</span></span>
         <strong class="font-mono text-xl tracking-[0.25em]">{{ created.delivery_code }}</strong>
@@ -42,31 +47,61 @@
 
     <!-- Le reste de la course une fois l'activité connue -->
     <template v-if="form.activity">
-      <!-- Client à départements : qui envoie, et vers qui (personne extérieure ou autre département) -->
-      <section v-if="billed && departments.all.value.length" id="step-department" class="m-card p-4 space-y-4" aria-labelledby="step-dep">
-        <h2 id="step-dep" class="m-step"><ColorIcon name="departement" :size="34" />Le département</h2>
-        <div v-if="departments.senders.value.length > 1 || !departments.settings.value.required">
-          <p class="m-label">Qui envoie ? <span v-if="departments.settings.value.required" class="text-red-600">*</span></p>
-          <ChoiceChips v-model="form.department_id" :options="senderChoices" :columns="senderChoices.length > 3 ? 1 : 2" label="Département qui envoie" />
+      <!-- Départ en premier : le siège ou un département (ventilation de la facture et des quotas) -->
+      <section v-if="billed && departments.all.value.length" id="step-start" class="m-card p-4 space-y-3" aria-labelledby="step-start-title">
+        <h2 id="step-start-title" class="m-step"><ColorIcon name="departement" :size="34" />Départ</h2>
+        <p class="m-label">D'où part la course ?</p>
+        <ChoiceChips v-model="startKind" :options="startKinds" :columns="2" label="Départ de la course" />
+        <div v-if="startKind === 'department'">
+          <ChoiceChips v-model="form.department_id" :options="startChoices" :columns="1" label="Département de départ" />
         </div>
-        <p v-else-if="sender" class="text-sm"><Icone nom="entreprise" taille="petite" class="inline align-[-0.15em]" /> <strong>{{ sender.label }}</strong><span v-if="sender.usage?.quota" class="text-slate-600"> · {{ sender.usage.used }}/{{ sender.usage.quota }} envois ce mois</span></p>
         <p v-if="sender?.usage?.quota && sender.usage.percent >= 80" :class="['rounded-xl px-3 py-2 text-sm', sender.usage.percent >= 100 ? 'bg-red-50 text-red-800' : 'bg-amber-50 text-amber-900']">
-          Quota du mois {{ sender.usage.percent >= 100 ? 'atteint' : `utilisé à ${sender.usage.percent} %` }} : {{ sender.usage.used }} envois sur {{ sender.usage.quota }}.
+          Quota du mois {{ sender.usage.percent >= 100 ? 'atteint' : `utilisé à ${sender.usage.percent} %` }} pour {{ sender.label }} : {{ sender.usage.used }} envois sur {{ sender.usage.quota }}.
         </p>
+      </section>
+
+      <!-- Client à départements : qui demande, pour qui (le siège, un département, une autre personne) ;
+           juste après la carte Départ -->
+      <section v-if="billed && departments.all.value.length" id="step-department" class="m-card p-4 space-y-4" aria-label="La demande">
         <div v-if="departments.settings.value.requested_by !== 'off'">
           <label class="m-label" for="requested-by">Demandé par <span v-if="departments.settings.value.requested_by === 'required'" class="text-red-600">*</span><span v-else class="font-normal text-slate-600">(facultatif)</span></label>
           <input id="requested-by" v-model="form.requested_by" class="m-input" maxlength="120" autocomplete="jibiat-off" placeholder="Nom de la personne">
         </div>
-        <div v-if="departments.settings.value.internal_mail && departments.all.value.length > 1">
+        <div>
           <p class="m-label">Pour qui ?</p>
-          <ChoiceChips v-model="internal" :options="[{ value: false, label: 'Une personne extérieure', icon: 'client' }, { value: true, label: 'Un autre département', icon: 'entreprise', description: 'courrier interne' }]" :columns="2" label="Destinataire" />
-          <div v-if="internal" class="mt-3">
-            <ChoiceChips v-model="form.to_department_id" :options="targetChoices" :columns="1" label="Département destinataire" />
+          <ChoiceChips v-model="recipientKind" :options="kindChoices" :columns="1" label="Pour qui" />
+          <div v-if="recipientKind === 'department'" class="mt-3">
+            <ChoiceChips v-if="targetChoices.length" v-model="form.to_department_id" :options="targetChoices" :columns="1" label="Département destinataire" />
+            <p v-else class="text-sm text-amber-800">Aucun autre département que celui d'où part la course.</p>
           </div>
         </div>
       </section>
 
-      <PasteMessage v-if="!internal" mobile :start-open="route.query.coller === '1'" @parsed="applyParsed" />
+      <!-- E-commerce : point de départ, l'adresse habituelle du client par défaut (modifiable) ;
+           articles pris à l'entrepôt : le colis part de l'entrepôt -->
+      <section v-if="!billed" id="step-pickup" class="m-card p-4 space-y-4" aria-labelledby="step-pickup-title">
+        <h2 id="step-pickup-title" class="m-step"><ColorIcon name="domicile" :size="34" />Départ</h2>
+        <p v-if="source" class="rounded-xl bg-blue-50 text-blue-900 text-sm p-3">
+          <Icone nom="depot" taille="petite" class="inline align-[-0.15em]" /> Le colis part de l'entrepôt <strong>{{ sourceName }}</strong> : pas de ramassage.
+        </p>
+        <template v-else>
+          <div>
+            <CommuneQuartier id="pzone" v-model="form.pickup_zone_id" :zones="zones" required commune-enough mobile stacked commune-label="Commune ou ville de départ" :input-class="['m-input', missing.pickup ? 'ring-2 ring-red-500' : '']" />
+          </div>
+          <div>
+            <label class="m-label" for="paddress">Adresse et repère</label>
+            <input id="paddress" v-model="form.pickup_address" autocomplete="jibiat-off" class="m-input" placeholder="Ex. : Cocody Angré, 8e tranche, face pharmacie">
+          </div>
+          <p v-if="pickupChanged" class="text-sm text-slate-600">
+            Autre adresse que la vôtre pour cette course.
+            <button type="button" class="tap font-semibold underline" @click="usePickupDefault">Reprendre mon adresse</button>
+          </p>
+          <p v-else-if="defaultPickup.zone" class="text-xs text-slate-500">Votre adresse habituelle : modifiable pour cette course.</p>
+        </template>
+      </section>
+
+      <!-- Message WhatsApp collé : e-commerce seulement (pas la distribution ni la MAD) -->
+      <PasteMessage v-if="!internal && !billed" mobile :start-open="route.query.coller === '1'" @parsed="applyParsed" />
 
       <!-- 1. Le destinataire -->
       <section v-if="!internal" class="m-card p-4 space-y-4" aria-labelledby="step-client">
@@ -121,6 +156,10 @@
           <label class="m-label" for="address">Adresse et repère</label>
           <input id="address" autocomplete="jibiat-off" v-model="form.delivery_address" class="m-input" placeholder="Ex. : Siporex, résidence Les Palmiers, face pharmacie">
         </div>
+        <div>
+          <label class="m-label" for="desc">Contenu du colis</label>
+          <input id="desc" autocomplete="jibiat-off" v-model="form.description" class="m-input" placeholder="Ex. : 2 robes, 1 sac">
+        </div>
       </section>
 
       <!-- 3. Distribution, MAD : l'envoi (rien à encaisser, facture du mois) -->
@@ -136,11 +175,21 @@
           <ChoiceChips v-model="form.billing_plan_id" :options="lotChoices" :columns="1" label="Lot de la course" />
         </div>
         <div>
-          <p class="m-label">Type d'envoi</p>
-          <ChoiceChips v-model="form.shipment_type" :options="SHIPMENT_TYPES" :columns="3" label="Type d'envoi" />
+          <p class="m-label">Type d'envoi <span class="font-normal text-slate-600">(un ou plusieurs)</span></p>
+          <div class="grid grid-cols-3 gap-2" role="group" aria-label="Type d'envoi">
+            <button
+              v-for="t in SHIPMENT_TYPES" :key="t.value" type="button" :aria-pressed="shipmentTypes.includes(t.value)"
+              :class="['tap rounded-2xl px-3 py-3 text-left ring-1 transition active:scale-[0.98]', shipmentTypes.includes(t.value) ? 'ring-2 ring-[var(--app-color)] bg-[color-mix(in_srgb,var(--app-color)_8%,white)]' : 'ring-slate-200 bg-white']"
+              @click="toggleType(t.value)"
+            >
+              <span class="flex items-center gap-2"><span class="shrink-0 text-xl"><Icone :nom="t.icon" /></span><span class="font-medium">{{ t.label }}</span></span>
+              <span class="block text-sm text-slate-600 mt-0.5">{{ t.description }}</span>
+            </button>
+          </div>
+          <p v-if="shipmentTypes.length > 1" class="text-xs text-slate-600 mt-1">Une seule course, avec tous ces envois{{ form.activity === 'distribution' ? ' : chacun facturé selon son type' : '' }}.</p>
         </div>
         <!-- Pli : ce que c'est (liste de l'agence), « Autre » à préciser -->
-        <div v-if="form.shipment_type === 'pli' && pliKinds.length">
+        <div v-if="shipmentTypes.includes('pli') && pliKinds.length">
           <p class="m-label">Ce pli est <span class="font-normal text-slate-600">(facultatif)</span></p>
           <div class="flex flex-wrap gap-2">
             <button
@@ -153,25 +202,39 @@
           </div>
           <input v-if="isOther(pliChoice)" v-model="pliOther" maxlength="60" class="m-input mt-2" placeholder="Précisez : ex. faire-part, devis, badge…" aria-label="Précisez le type de pli">
         </div>
-        <!-- Plusieurs plis ou chèques remis ensemble au même destinataire -->
-        <div v-if="hasQuantity">
-          <label class="m-label" for="quantity">Nombre de {{ form.shipment_type === 'cheque' ? 'chèques' : 'plis' }}</label>
+        <!-- Plusieurs plis, chèques ou colis remis ensemble au même destinataire -->
+        <div v-for="t in quantityTypes" :key="t">
+          <label class="m-label" :for="`quantity-${t}`">Nombre de {{ { cheque: 'chèques', pli: 'plis', colis: 'colis' }[t] }}</label>
           <div class="flex items-center gap-2">
-            <button type="button" class="tap h-11 w-11 rounded-xl ring-1 ring-slate-300 text-xl" aria-label="Un de moins" :disabled="form.shipment_quantity <= 1" @click="form.shipment_quantity = Math.max(1, form.shipment_quantity - 1)">−</button>
-            <input id="quantity" v-model.number="form.shipment_quantity" type="number" min="1" max="10000" inputmode="numeric" class="m-input w-24 text-center">
-            <button type="button" class="tap h-11 w-11 rounded-xl ring-1 ring-slate-300 text-xl" aria-label="Un de plus" @click="form.shipment_quantity = (form.shipment_quantity || 1) + 1">+</button>
+            <button type="button" class="tap h-11 w-11 rounded-xl ring-1 ring-slate-300 text-xl" aria-label="Un de moins" :disabled="quantities[t] <= 1" @click="quantities[t] = Math.max(1, quantities[t] - 1)">−</button>
+            <input :id="`quantity-${t}`" v-model.number="quantities[t]" type="number" min="1" max="10000" inputmode="numeric" class="m-input w-24 text-center">
+            <button type="button" class="tap h-11 w-11 rounded-xl ring-1 ring-slate-300 text-xl" aria-label="Un de plus" @click="quantities[t] = (quantities[t] || 1) + 1">+</button>
           </div>
         </div>
         <div>
-          <label class="m-label" for="weight">Poids <span class="font-normal text-slate-600">(facultatif, kg)</span></label>
+          <label class="m-label" for="weight">{{ severalColis ? 'Poids total des colis' : 'Poids' }} <span class="font-normal text-slate-600">(facultatif, kg)</span></label>
           <input id="weight" v-model.number="form.weight_kg" type="number" min="0" step="0.1" inputmode="decimal" class="m-input" placeholder="Ex. : 2,5">
-          <p class="text-xs text-slate-600 mt-1">Au-delà de 5 kg, chaque kilogramme en plus est facturé.</p>
+          <p class="text-xs text-slate-600 mt-1">{{ severalColis ? 'Les colis sont facturés comme un seul : au-delà de 5 kg au total, chaque kilogramme en plus est facturé.' : 'Au-delà de 5 kg, chaque kilogramme en plus est facturé.' }}</p>
         </div>
         <div v-if="plan && !plan.has_forfait">
           <p class="m-label">Délai de livraison</p>
           <ChoiceChips v-model="form.delivery_delay" :options="DELAYS" :columns="3" label="Délai de livraison" />
         </div>
         <p v-else-if="plan" class="text-sm text-slate-600"><Icone nom="chrono" taille="petite" class="inline align-[-0.15em]" /> Délai du contrat : <strong>{{ plan.delivery_delay.replace('h', ' h') }}</strong></p>
+        <!-- Décharge : vous la remettez au livreur au ramassage ; signée par le destinataire, elle vous est rapportée -->
+        <div>
+          <label :class="['tap flex items-start gap-3 rounded-xl px-4 py-3 ring-1', form.requires_discharge ? 'ring-2 ring-[var(--app-color)] bg-white' : 'ring-slate-200 bg-white']">
+            <input v-model="form.requires_discharge" type="checkbox" class="mt-0.5 h-5 w-5 accent-[var(--app-color)]">
+            <span>
+              <span class="flex items-center gap-1.5 font-semibold"><Icone nom="decharge" taille="petite" />Décharge</span>
+              <span class="block text-sm text-slate-600">Remettez la décharge au livreur au ramassage : le destinataire la signe, le livreur la photographie et vous la rapporte.</span>
+            </span>
+          </label>
+          <div v-if="form.requires_discharge" class="mt-2">
+            <label class="m-label" for="discharge-note">Précision sur la décharge <span class="font-normal text-slate-600">(facultatif)</span></label>
+            <input id="discharge-note" v-model="form.discharge_note" maxlength="255" autocomplete="jibiat-off" class="m-input" placeholder="Ex. : 2 exemplaires, un reste au destinataire">
+          </div>
+        </div>
         <div v-if="form.activity === 'mad' && space.space?.couriers?.length" class="rounded-xl bg-slate-50 p-3 text-sm">
           <p class="flex items-center gap-1.5 font-medium"><Icone nom="livreur" taille="petite" />Vos livreurs attitrés</p>
           <p class="text-slate-600">{{ space.space.couriers.map((c) => `${c.name} (${c.status_label.toLowerCase()})`).join(', ') }}</p>
@@ -246,11 +309,12 @@
       <!-- Le reste, seulement si besoin -->
       <section class="m-card px-4 py-1">
         <button type="button" class="tap w-full flex items-center justify-between rounded-xl py-3 text-[15px] font-semibold text-slate-800" :aria-expanded="showMore" @click="showMore = !showMore">
-          <span>{{ showMore ? '−' : '＋' }} Contenu du colis, message au livreur…</span>
+          <span>{{ showMore ? '−' : '＋' }} {{ internal ? 'Contenu du colis, message au livreur…' : 'Message au livreur, autre numéro…' }}</span>
           <span v-if="!showMore && extrasSummary" class="truncate pl-2 text-xs font-normal text-slate-600">{{ extrasSummary }}</span>
         </button>
         <div v-show="showMore" class="space-y-4 pt-1 pb-4">
-          <div>
+          <!-- Courrier interne : pas d'étape « Où livrer », le contenu reste ici -->
+          <div v-if="internal">
             <label class="m-label" for="desc">Que contient le colis ?</label>
             <input id="desc" autocomplete="jibiat-off" v-model="form.description" class="m-input" placeholder="Ex. : 2 robes, 1 sac">
           </div>
@@ -276,9 +340,16 @@
       <!-- Prix en direct et envoi -->
       <div v-show="!keyboardOpen" class="fixed bottom-0 inset-x-0 z-20 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe shadow-[0_-6px_18px_rgba(15,23,42,0.06)]">
         <div class="mx-auto max-w-lg px-4 pt-3 pb-3 space-y-2">
-          <!-- Distribution, MAD : comment la course sera facturée, et le forfait du mois -->
-          <div v-if="billed && quote?.billing" class="text-sm space-y-0.5">
-            <div class="flex justify-between gap-3">
+          <!-- Distribution : pas de détail du prix au-dessus du bouton (seulement une erreur éventuelle) -->
+          <p v-if="form.activity === 'distribution'" v-show="quoteError" class="text-sm text-red-600">{{ quoteError }}</p>
+          <!-- MAD : comment la course sera facturée, et le forfait du mois -->
+          <div v-else-if="billed && quote?.billing" class="text-sm space-y-0.5">
+            <!-- Plusieurs types d'envoi : une ligne par type, chacune avec sa règle -->
+            <div v-for="l in quote.billing.lines || []" :key="l.type" class="flex justify-between gap-3">
+              <span class="text-slate-600">{{ contentLabel(l.type, l.quantity) }} · {{ l.label }}</span>
+              <strong class="whitespace-nowrap">{{ l.basis === 'forfait' && !l.amount ? 'forfait' : money(l.amount) }}</strong>
+            </div>
+            <div v-if="!quote.billing.lines?.length" class="flex justify-between gap-3">
               <span class="text-slate-600">{{ quote.billing.label }}<template v-if="quote.billing.units > 1"> · × {{ quote.billing.units }}</template></span>
               <strong class="whitespace-nowrap">{{ quote.billing.basis === 'forfait' && !quote.billing.amount ? 'forfait' : money(quote.billing.amount) }}</strong>
             </div>
@@ -324,7 +395,7 @@ import DestinationSearch from '../../components/destinations/DestinationSearch.v
 import { applyDestination, clearDestination, usesDirectory } from '../../utils/destinations'
 import { longDay, useDeliveryDate } from '../../composables/useDeliveryDate'
 import { useAuthStore } from '../../stores/auth'
-import { localPhone, money, today } from '../../utils/format'
+import { localPhone, money, shipmentLabel, today } from '../../utils/format'
 import { activityLabel } from '../../utils/activities'
 import { useClientSpaceStore } from '../../stores/clientSpace'
 import { siteOrigin } from '../../native'
@@ -367,7 +438,9 @@ const blank = () => ({
   pli_kind: null,
   // Départements : qui envoie, vers lequel (courrier interne), qui a demandé
   department_id: null,
+  from_headquarters: null,
   to_department_id: null,
+  to_headquarters: null,
   requested_by: '',
   // Destination de l'annuaire
   destination_id: null,
@@ -378,6 +451,9 @@ const blank = () => ({
   recipient_phone2: '',
   delivery_zone_id: null,
   delivery_address: '',
+  // E-commerce : départ, l'adresse habituelle du client par défaut
+  pickup_zone_id: auth.user?.merchant?.pickup_zone_id ?? null,
+  pickup_address: auth.user?.merchant?.pickup_address || '',
   delivery_scheduled_date: null,
   items_amount: 0,
   // Aucun choix par défaut : le client doit indiquer qui paie la livraison
@@ -385,6 +461,9 @@ const blank = () => ({
   description: '',
   is_express: false,
   is_fragile: false,
+  // Distribution, MAD : décharge à faire signer et à rapporter
+  requires_discharge: false,
+  discharge_note: '',
   merchant_note: '',
 })
 
@@ -402,31 +481,73 @@ watch(directory, (v) => { if (!v && destination.value) { destination.value = nul
 // Départements du client (distribution, MAD)
 const departments = useDepartments(computed(() => auth.user?.merchant_id), { mine: true })
 const hasDepartments = computed(() => billed.value && departments.all.value.length > 0)
-const internal = ref(false)
+// Pour qui : le siège, un autre département, ou une autre personne (destinataire et annuaire)
+const recipientKind = ref('person')
+const internal = computed(() => recipientKind.value !== 'person')
+watch(() => [form.activity, departments.all.value.length], () => {
+  if (!billed.value || !departments.all.value.length) recipientKind.value = 'person'
+})
 const quotaHint = (d) => (d.usage?.quota ? `${d.usage.used}/${d.usage.quota} ce mois` : (d.location || ''))
-const senderChoices = computed(() => [
-  ...(departments.settings.value.required ? [] : [{ value: null, label: 'Aucun', icon: '—' }]),
-  ...departments.senders.value.map((d) => ({ value: d.id, label: d.label, icon: 'entreprise', description: quotaHint(d) })),
-])
 const targetChoices = computed(() => departments.all.value.filter((d) => d.id !== form.department_id)
   .map((d) => ({ value: d.id, label: d.label, icon: 'entreprise', description: d.location || d.manager_name || '' })))
-const sender = computed(() => departments.all.value.find((d) => d.id === form.department_id))
-// Un seul département possible : choisi d'office
-watch(() => departments.senders.value, (list) => {
-  if (list.length === 1 && !form.department_id) form.department_id = list[0].id
+const kindChoices = [
+  { value: 'hq', label: 'Le siège', icon: 'entreprise' },
+  { value: 'department', label: 'Un département', icon: 'utilisateurs' },
+  { value: 'person', label: 'Une autre personne', icon: 'client' },
+]
+watch(recipientKind, (k) => {
+  Object.assign(form, { to_headquarters: k === 'hq' ? true : null, to_department_id: k === 'department' ? form.to_department_id : null })
+})
+// Départ : le siège (possible pour tous, employés compris) ou un département (ceux pour lesquels ce compte
+// commande). On ne part pas de là où l'on va : vers le siège, d'un département
+const senderRequired = computed(() => !!departments.settings.value.required || !!departments.scope.value)
+const startKind = ref(null)
+const startKinds = computed(() => [
+  { value: 'hq', label: 'Le siège', icon: 'entreprise', disabled: !!form.to_headquarters, description: form.to_headquarters ? 'c\'est la destination' : '' },
+  { value: 'department', label: 'Un département', icon: 'utilisateurs', disabled: !departments.senders.value.length },
+])
+const startChoices = computed(() => departments.senders.value.map((d) => ({ value: d.id, label: d.label, icon: 'utilisateurs', disabled: d.id === form.to_department_id, description: d.id === form.to_department_id ? 'c\'est la destination' : quotaHint(d) })))
+watch(startKind, (k) => {
+  form.from_headquarters = k === 'hq' ? true : null
+  if (k !== 'department') form.department_id = null
+  else if (!form.department_id && departments.senders.value.length === 1) form.department_id = departments.senders.value[0].id
+})
+// Départ proposé d'office : le seul département possible (obligatoire ou employé rattaché), sinon le siège quand
+// le départ n'est pas obligatoire ; sinon à choisir
+// (une fois les réglages chargés : avant, rien n'est encore obligatoire)
+watch([() => departments.senders.value, () => departments.loaded.value], ([list, loaded]) => {
+  if (!loaded || startKind.value) return
+  if (list.length === 1 && senderRequired.value) startKind.value = 'department'
+  else if (!senderRequired.value) startKind.value = 'hq'
 }, { immediate: true })
-watch(internal, (v) => { if (!v) form.to_department_id = null })
-// Nombre de plis ou de chèques : seulement pour un pli ou un chèque (un colis compte pour un)
-const hasQuantity = computed(() => ['distribution', 'mad'].includes(form.activity) && ['pli', 'cheque'].includes(form.shipment_type))
+watch(() => form.to_headquarters, (hq) => { if (hq && startKind.value === 'hq') startKind.value = departments.senders.value.length ? 'department' : null })
+const sender = computed(() => departments.all.value.find((d) => d.id === form.department_id))
+// Types d'envoi remis ensemble (chèque, pli, colis) : le premier donne le type de la course ;
+// une seule course, avec le détail des envois
+const SHIPMENT_ORDER = ['cheque', 'pli', 'colis']
+const shipmentTypes = ref([])
+const quantities = reactive({ cheque: 1, pli: 1, colis: 1 })
+function toggleType(type) {
+  if (!shipmentTypes.value.includes(type)) shipmentTypes.value = SHIPMENT_ORDER.filter((t) => t === type || shipmentTypes.value.includes(t))
+  else if (shipmentTypes.value.length > 1) shipmentTypes.value = shipmentTypes.value.filter((t) => t !== type)
+}
+// Nombre de plis, de chèques ou de colis (plusieurs colis : facturés comme un seul, sur leur poids total)
+const quantityTypes = computed(() => (billed.value ? shipmentTypes.value : []))
+const shipmentContents = computed(() => shipmentTypes.value.map((type) => ({ type, quantity: Math.max(1, quantities[type] || 1) })))
+const severalColis = computed(() => billed.value && shipmentTypes.value.includes('colis') && quantities.colis > 1)
+const contentLabel = (type, n) => (n > 1 ? `${n} ${{ pli: 'plis', cheque: 'chèques', colis: 'colis' }[type]}` : `1 ${{ pli: 'pli', cheque: 'chèque', colis: 'colis' }[type]}`)
+watch(shipmentContents, (lines) => {
+  form.shipment_type = lines[0]?.type ?? null
+  form.shipment_quantity = lines[0]?.quantity ?? 1
+}, { deep: true })
 // Type de pli (facture, courrier, carte d'invitation…) : liste de l'agence ; « Autre » se précise
 const pliKinds = computed(() => auth.user?.company?.shipment_settings?.pli_kinds || [])
 const pliChoice = ref('')
 const pliOther = ref('')
 const isOther = (k) => !!k && k.toLowerCase() === 'autre'
-watch([pliChoice, pliOther, () => form.shipment_type], () => {
-  form.pli_kind = form.shipment_type !== 'pli' || !pliChoice.value ? null : isOther(pliChoice.value) ? (pliOther.value.trim() || pliChoice.value) : pliChoice.value
+watch([pliChoice, pliOther, shipmentTypes], () => {
+  form.pli_kind = !shipmentTypes.value.includes('pli') || !pliChoice.value ? null : isOther(pliChoice.value) ? (pliOther.value.trim() || pliChoice.value) : pliChoice.value
 })
-watch(hasQuantity, (v) => { if (!v) form.shipment_quantity = 1 })
 // Formule de l'activité choisie (auth : sans réseau ; space : consommation du mois)
 const contractPlan = computed(() => (auth.user?.merchant?.billing_plans || []).find((p) => p.activity === form.activity) || null)
 // Lots de colis en cours (distribution) ; sans contrat, la course va forcément dans un lot
@@ -450,18 +571,28 @@ watch([() => form.activity, plan], (current, old) => {
   if (!billed.value) {
     // Retour à l'e-commerce : « qui paie » redevient un choix explicite
     if (old && old[0] !== 'ecommerce') form.fee_payer = null
-    Object.assign(form, { shipment_type: null, weight_kg: null, delivery_delay: null })
+    shipmentTypes.value = []
+    Object.assign(form, { weight_kg: null, delivery_delay: null })
     return
   }
   form.fee_payer = 'merchant'
   form.items_amount = 0
-  form.shipment_type = form.shipment_type || (form.activity === 'distribution' ? 'pli' : 'colis')
+  if (!shipmentTypes.value.length) shipmentTypes.value = [form.activity === 'distribution' ? 'pli' : 'colis']
   form.delivery_delay = plan.value && !plan.value.has_forfait ? (form.delivery_delay || plan.value.delivery_delay) : null
 }, { immediate: true })
 const showMore = ref(false)
 const showStock = ref(false)
 // Champs obligatoires oubliés, encadrés en rouge jusqu'à leur saisie
-const missing = reactive({ phone: false, zone: false, feePayer: false, date: false })
+const missing = reactive({ phone: false, zone: false, pickup: false, feePayer: false, date: false })
+// Départ (e-commerce) : l'adresse habituelle du client, modifiable pour une course
+const defaultPickup = computed(() => ({ zone: auth.user?.merchant?.pickup_zone_id ?? null, address: auth.user?.merchant?.pickup_address || '' }))
+const pickupChanged = computed(() => form.pickup_zone_id !== defaultPickup.value.zone || (form.pickup_address || '').trim() !== defaultPickup.value.address.trim())
+function usePickupDefault() {
+  form.pickup_zone_id = defaultPickup.value.zone
+  form.pickup_address = defaultPickup.value.address
+}
+// Compte rechargé après l'ouverture du formulaire : l'adresse habituelle arrive ensuite
+watch(() => defaultPickup.value.zone, (zone) => { if (zone && !form.pickup_zone_id && !form.pickup_address) usePickupDefault() })
 const zones = ref([])
 const suggestions = ref([])
 const quote = ref(null)
@@ -520,7 +651,7 @@ const zoneName = computed(() => selectedZone.value?.full_name || '—')
 const zoneOf = (recipient) => zones.value.find((z) => z.id === recipient.zone_id)?.full_name
 // Options remplies, rappelées quand la section est repliée
 const extrasSummary = computed(() => [
-  form.description,
+  internal.value ? form.description : null,
   form.is_express ? 'Express' : null,
   form.is_fragile ? 'Fragile' : null,
   form.merchant_note ? 'message au livreur' : null,
@@ -532,14 +663,14 @@ const codAmount = computed(() => (form.items_amount || 0) + (form.fee_payer === 
 
 const shareLink = computed(() => {
   if (!created.value) return '#'
-  const url = `${siteOrigin()}/suivi/${created.value.tracking_code}`
+  const url = `${siteOrigin()}/suivi/${created.value.tracking_key || created.value.tracking_code}`
   const text = `Bonjour, votre commande ${auth.user?.merchant?.business_name || ''} est en préparation pour la livraison.\nSuivi : ${url}\nCode de livraison à donner au livreur : ${created.value.delivery_code}`
   const phone = (created.value.recipient.phone || '').replace(/\D/g, '')
   return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
 })
 
 // Tarif recalculé à chaque changement utile
-watch(() => [form.delivery_zone_id, form.is_express, form.is_fragile, form.activity, form.billing_plan_id, form.shipment_type, form.shipment_quantity, form.delivery_delay, form.weight_kg], fetchQuote)
+watch(() => [form.delivery_zone_id, form.pickup_zone_id, form.is_express, form.is_fragile, form.activity, form.billing_plan_id, form.shipment_type, form.shipment_quantity, form.delivery_delay, form.weight_kg, JSON.stringify(shipmentContents.value)], fetchQuote)
 
 async function fetchQuote() {
   quote.value = null
@@ -551,10 +682,12 @@ async function fetchQuote() {
       billing_plan_id: form.billing_plan_id || undefined,
       shipment_type: form.shipment_type || undefined,
       shipment_quantity: form.shipment_quantity > 1 ? form.shipment_quantity : undefined,
+      // Plusieurs types d'envoi : une ligne de facturation par type
+      shipment_contents: billed.value && shipmentTypes.value.length > 1 ? shipmentContents.value : undefined,
       delivery_delay: form.delivery_delay || undefined,
       weight_kg: form.weight_kg || undefined,
       delivery_zone_id: form.delivery_zone_id,
-      pickup_zone_id: sourceZoneId.value || undefined,
+      pickup_zone_id: sourceZoneId.value || (!billed.value && form.pickup_zone_id) || undefined,
       is_express: form.is_express,
       is_fragile: form.is_fragile,
     })
@@ -615,7 +748,7 @@ function applyParsed(data) {
   zoneChoices.value = data.zones || []
   // Commune la plus probable choisie, les autres proposées au-dessus du champ
   if (zoneChoices.value.length) form.delivery_zone_id = zoneChoices.value[0].id
-  if (data.description || data.merchant_note || data.recipient_phone2) showMore.value = true
+  if ((internal.value && data.description) || data.merchant_note || data.recipient_phone2) showMore.value = true
   fromMessage.value = true
   checkDuplicates()
 }
@@ -636,14 +769,18 @@ function validate() {
   missing.phone = !internal.value && form.recipient_phone.replace(/\D/g, '').length < 8
   if (billed.value) form.fee_payer = 'merchant'
   missing.zone = !internal.value && !form.delivery_zone_id
+  missing.pickup = !billed.value && !source.value && !form.pickup_zone_id
   missing.feePayer = !form.fee_payer
   missing.date = !dateChosen.value
   const first = [
     // Distribution, MAD sans formule en cours : la course ne peut pas être facturée
     [billed.value && !plan.value, 'step-shipment', `Aucune formule ${activityLabel(form.activity)} en cours : contactez l'agence pour l'ouvrir.`],
-    [hasDepartments.value && departments.settings.value.required && !form.department_id, 'step-department', 'Choisissez le département qui envoie la course.'],
+    [hasDepartments.value && !startKind.value, 'step-start', 'Choisissez le départ de la course : le siège ou un département.'],
+    [hasDepartments.value && startKind.value === 'department' && !form.department_id, 'step-start', 'Choisissez le département d\'où part la course.'],
     [hasDepartments.value && departments.settings.value.requested_by === 'required' && !form.requested_by?.trim(), 'step-department', 'Indiquez qui demande la course.'],
-    [internal.value && !form.to_department_id, 'step-department', 'Choisissez le département destinataire.'],
+    [recipientKind.value === 'department' && !form.to_department_id, 'step-department', 'Choisissez le département destinataire.'],
+    [!!form.to_headquarters && !form.department_id, 'step-start', 'Pour aller au siège, choisissez le département d\'où part la course.'],
+    [missing.pickup, 'step-pickup', 'Choisissez la commune de départ de la course.'],
     [missing.phone, 'phone', 'Indiquez le numéro de téléphone du destinataire.'],
     [missing.zone, 'zone-field', 'Choisissez la commune ou le quartier de livraison.'],
     [source.value && !pickedItems.value.length, 'amount', 'Choisissez les articles à prendre à l\'entrepôt.'],
@@ -679,9 +816,22 @@ async function submit() {
   try {
     const payload = Object.fromEntries(Object.entries(form).filter(([, v]) => v !== '' && v !== null))
     if (billed.value) delete payload.items_amount
+    // Décharge : distribution et MAD seulement
+    if (!billed.value || !form.requires_discharge) {
+      delete payload.requires_discharge
+      delete payload.discharge_note
+    }
     if (pickedItems.value.length && !billed.value) payload.items = pickedItems.value.map(({ product_id, quantity, unit_price }) => ({ product_id, quantity, unit_price }))
     if (source.value) payload.pickup_hub_id = source.value
-    created.value = (await http.post('/orders', payload)).data.data
+    // Départ saisi : e-commerce, hors entrepôt ; sinon l'adresse du client ou du département (serveur)
+    if (billed.value || source.value) {
+      delete payload.pickup_zone_id
+      delete payload.pickup_address
+    }
+    // Plusieurs types remis ensemble : une seule course, avec le détail des envois
+    if (billed.value && shipmentTypes.value.length > 1) payload.shipment_contents = shipmentContents.value
+    const { data } = await http.post('/orders', payload)
+    created.value = { ...data.data, group: data.group || [] }
     loadStock()
   } catch (e) {
     error.value = apiErrorMessage(e)
@@ -689,6 +839,7 @@ async function submit() {
     if (field === 'fee_payer') missing.feePayer = true
     if (field === 'recipient_phone') missing.phone = true
     if (field === 'delivery_zone_id') missing.zone = true
+    if (field === 'pickup_zone_id') missing.pickup = true
     window.scrollTo({ top: 0, behavior: 'smooth' })
   } finally {
     saving.value = false
@@ -697,8 +848,11 @@ async function submit() {
 
 function reset() {
   // Activité gardée d'une course à l'autre
-  Object.assign(form, { ...blank(), activity: form.activity, billing_plan_id: form.billing_plan_id, department_id: form.department_id, requested_by: form.requested_by })
-  internal.value = false
+  Object.assign(form, { ...blank(), activity: form.activity, billing_plan_id: form.billing_plan_id, department_id: form.department_id, from_headquarters: form.from_headquarters, requested_by: form.requested_by })
+  // Types d'envoi gardés : la course suivante reprend le même envoi
+  form.shipment_type = shipmentContents.value[0]?.type ?? null
+  form.shipment_quantity = shipmentContents.value[0]?.quantity ?? 1
+  recipientKind.value = 'person'
   pliChoice.value = ''
   pliOther.value = ''
   destination.value = null

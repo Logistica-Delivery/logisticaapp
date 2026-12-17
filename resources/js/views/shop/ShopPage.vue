@@ -19,10 +19,10 @@
         <p class="font-medium">{{ done.description }}</p>
         <p class="text-sm text-slate-600 pt-2">À payer au livreur</p>
         <p class="text-2xl font-bold">{{ money(done.total) }}</p>
-        <p class="text-sm text-slate-600 pt-2">Code de suivi</p>
+        <p class="text-sm text-slate-600 pt-2">Numéro de la commande</p>
         <p class="font-mono font-semibold">{{ done.tracking_code }}</p>
       </div>
-      <RouterLink :to="`/suivi/${done.tracking_code}`" class="m-btn-primary"><Icone nom="adresse" />Suivre ma commande</RouterLink>
+      <RouterLink :to="`/suivi/${done.tracking_key || done.tracking_code}`" class="m-btn-primary"><Icone nom="adresse" />Suivre ma commande</RouterLink>
       <button type="button" class="text-sm text-slate-600 underline" @click="done = null">Retour à la boutique</button>
     </div>
 

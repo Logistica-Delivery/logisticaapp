@@ -71,7 +71,7 @@
           <p v-if="errors.pickup_zone_id" class="field-error">{{ errors.pickup_zone_id }}</p>
         </div>
         <div>
-          <label class="label" for="d-address">Adresse</label>
+          <label class="label" for="d-address">Adresse <span class="font-normal text-slate-500">(facultatif)</span></label>
           <input id="d-address" v-model="form.pickup_address" :class="['input rounded-xl py-2.5', errors.pickup_address && '!border-red-400 !bg-red-50']" maxlength="500" placeholder="ex. Avenue Chardy, immeuble Alpha 2000">
           <p v-if="errors.pickup_address" class="field-error">{{ errors.pickup_address }}</p>
         </div>
@@ -249,7 +249,6 @@ function check() {
   if (!form.value.name?.trim()) e.name = 'Donnez un nom au département.'
   if (form.value.phone && form.value.phone.replace(/\D/g, '').length < 10) e.phone = 'Numéro incomplet : 10 chiffres, ex. 07 00 00 00 00.'
   if (ownAddress.value && !form.value.pickup_zone_id) e.pickup_zone_id = 'Choisissez la commune du site.'
-  if (ownAddress.value && !form.value.pickup_address?.trim()) e.pickup_address = 'Indiquez l\'adresse du site : le livreur en a besoin.'
   errors.value = e
   return Object.keys(e).length === 0
 }

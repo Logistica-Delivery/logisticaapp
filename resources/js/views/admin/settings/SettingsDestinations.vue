@@ -38,6 +38,7 @@
           <Opt v-model="s.use_location" label="Donner la position confirmée au livreur sur les courses suivantes" hint="Le bouton Itinéraire mène directement à la porte." />
         </section>
       </div>
+      <DestinationSectors />
       <SaveBar :dirty="dirty" :saving="saving" :error="error" @save="save" @reset="reset" />
     </template>
   </SettingsPage>
@@ -47,6 +48,7 @@
 import { computed, defineComponent, h } from 'vue'
 import SettingsPage from '../../../components/settings/SettingsPage.vue'
 import SaveBar from '../../../components/settings/SaveBar.vue'
+import DestinationSectors from '../../../components/destinations/DestinationSectors.vue'
 import { useCompanySettings } from '../../../composables/useCompanySettings'
 
 const Opt = defineComponent({

@@ -12,10 +12,13 @@
       <span v-if="order.return_requested && !['returned', 'return_assigned', 'returning'].includes(order.status)" class="text-xs rounded-full bg-rose-100 text-rose-700 px-2 py-0.5">{{ order.return_cause_label || 'Retour à organiser' }}</span>
       <!-- Demande d'un agent du client : elle attend l'accord de son chef de service -->
       <span v-if="order.approval?.awaiting" class="text-xs rounded-full bg-amber-100 text-amber-800 px-2 py-0.5" title="Ni validable ni assignable avant l'accord du client"><Icone nom="main" taille="petite" class="inline align-[-0.15em]" /> Attend le chef de service du client</span>
+      <!-- Gardée aujourd'hui malgré l'heure limite (administrateur, dispatch) -->
+      <span v-if="order.after_cutoff" class="text-xs rounded-full bg-amber-100 text-amber-800 px-2 py-0.5" title="Prévue aujourd'hui malgré l'heure limite ou la journée fermée"><Icone nom="heure" taille="petite" class="inline align-[-0.15em]" /> Après l'heure limite</span>
       <span v-if="order.follow_up" :class="['text-xs rounded-full px-2 py-0.5', order.follow_up.holds ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700']"><Icone :nom="order.follow_up.holds ? 'pause' : 'epingle'" taille="petite" class="inline align-[-0.15em]" /> {{ order.follow_up.label }}</span>
       <RouterLink v-if="order.renewed_from" :to="`/admin/courses/${order.renewed_from.id}`" class="text-xs rounded-full bg-blue-50 text-blue-700 px-2 py-0.5"><Icone nom="repeter" taille="petite" class="inline align-[-0.15em]" /> Reconduite de {{ order.renewed_from.tracking_code }}</RouterLink>
       <div class="ml-auto flex gap-2">
         <!-- Client sous contrat : prestation exceptionnelle sur la facture du mois -->
+        <button v-if="canEdit" type="button" class="btn-secondary" @click="editing = true"><Icone nom="modifier" />Modifier</button>
         <button v-if="canSupplement" type="button" class="btn-secondary" @click="supplementOpen = true"><Icone nom="ajouter" />Supplément</button>
         <RouterLink :to="`/etiquette/${order.id}`" target="_blank" class="btn-secondary" :title="order.label?.printed_at ? `Imprimée le ${dateTime(order.label.printed_at)} (${order.label.print_count} fois)` : 'Étiquette pas encore imprimée'">
           <Icone nom="imprimer" />Étiquette <span :class="order.label?.printed_at ? 'text-emerald-700' : 'text-amber-700'"><Icone v-if="order.label?.printed_at" nom="valider" taille="petite" /><template v-else>·</template></span>
@@ -41,6 +44,8 @@
         <div class="grid sm:grid-cols-2 gap-4">
           <div v-if="order.from_warehouse" class="card p-4 text-sm space-y-1">
             <h2 class="flex items-center gap-1.5 font-semibold mb-2"><Icone nom="depot" />Départ de l'entrepôt · {{ order.pickup.hub_name }}</h2>
+            <!-- Le client d'abord : c'est lui que l'équipe cherche en ouvrant la fiche -->
+            <p v-if="order.merchant" class="font-semibold uppercase">{{ order.merchant.business_name }}</p>
             <p>{{ order.pickup.zone_name }} · {{ order.pickup.address || '—' }}</p>
             <p v-if="order.pickup.landmark" class="text-slate-600">Repère : {{ order.pickup.landmark }}</p>
             <p :class="order.prepared_at ? 'text-emerald-700' : 'text-amber-700'">
@@ -49,6 +54,8 @@
           </div>
           <div v-else class="card p-4 text-sm space-y-1">
             <h2 class="font-semibold mb-2">{{ isCollect(order.activity) ? 'Collecte' : 'Ramassage' }} · {{ order.pickup.zone_name }}</h2>
+            <!-- Le client d'abord : c'est lui que l'équipe cherche en ouvrant la fiche -->
+            <p v-if="order.merchant" class="font-semibold uppercase">{{ order.merchant.business_name }}</p>
             <p>{{ order.pickup.contact_name }} · <a :href="telLink(order.pickup.phone)" class="text-blue-600">{{ order.pickup.phone }}</a></p>
             <p>{{ order.pickup.address || '—' }}</p>
             <p v-if="order.pickup.landmark" class="text-slate-600">Repère : {{ order.pickup.landmark }}</p>
@@ -61,13 +68,22 @@
             <p>{{ order.delivery.address || '—' }}</p>
             <p v-if="order.delivery.landmark" class="text-slate-600">Repère : {{ order.delivery.landmark }}</p>
             <p v-if="order.delivery.scheduled_date">
-              {{ order.status === 'delivered' ? 'Livrée le' : 'Date de livraison :' }} {{ date(order.delivery.scheduled_date) }} {{ order.delivery.time_slot && order.status !== 'delivered' ? `(${order.delivery.time_slot}h)` : '' }}
+              {{ order.status === 'delivered' ? 'Livrée le' : 'Date de livraison :' }} {{ date(order.delivery.scheduled_date) }}<strong v-if="order.delivery.time && order.status !== 'delivered'"> à {{ hour(order.delivery.time) }}</strong> {{ !order.delivery.time && order.delivery.time_slot && order.status !== 'delivered' ? `(${order.delivery.time_slot}h)` : '' }}
               <span v-if="order.delivery.first_date && order.delivery.first_date !== order.delivery.scheduled_date" class="block text-xs text-slate-600">Prévue d'abord le {{ date(order.delivery.first_date) }}</span>
             </p>
             <p v-if="order.delivery_courier" class="pt-1">Livreur : <strong>{{ order.delivery_courier.name }}</strong></p>
-            <button v-if="canEditDelivery" class="text-blue-600 text-xs underline pt-1" @click="openEdit">Modifier la livraison</button>
+            <button v-if="canEdit" class="text-blue-600 text-xs underline pt-1" @click="editing = true">Modifier</button>
           </div>
         </div>
+
+        <!-- Consignes du destinataire signalées par le livreur (heure, personne, lieu, repère) -->
+        <div v-if="order.instructions?.length" class="rounded-lg bg-sky-50 ring-1 ring-sky-200 px-4 py-3 text-sm text-sky-900 space-y-0.5">
+          <p class="font-semibold"><Icone nom="note" taille="petite" class="inline align-[-0.15em]" /> Consignes du destinataire</p>
+          <p v-for="c in order.instructions" :key="c.id">{{ c.label }}<template v-if="c.note"> : <strong>{{ c.note }}</strong></template> <span class="text-sky-700">· {{ c.by }}, {{ dateTime(c.at) }}</span></p>
+        </div>
+
+        <!-- Report ou retour signalé par le livreur : à valider avant qu'il prenne effet -->
+        <ProposalCard v-if="order.proposal" :order-id="order.id" :proposal="order.proposal" @updated="(o) => (order = o)" />
 
         <p v-if="order.status === 'lost'" class="rounded-lg bg-red-50 ring-1 ring-red-200 px-4 py-2 text-sm text-red-900">
           <Icone nom="alerte" taille="petite" class="inline align-[-0.15em]" /> Colis déclaré perdu le {{ dateTime(order.lost_at) }}<span v-if="order.lost_reason"> : {{ order.lost_reason }}</span>
@@ -122,6 +138,11 @@
             <Icone nom="contrat" taille="petite" class="inline align-[-0.15em]" /> {{ shipmentLabel(order.package) }}<template v-if="order.package.delivery_delay"> en {{ order.package.delivery_delay.replace('h', ' h') }}</template> ·
             {{ order.billing.label }} : sur la facture du mois du client.
             <span v-if="order.package.declared_value" class="block"><Icone nom="argent" taille="petite" class="inline align-[-0.15em]" /> Valeur déclarée : <strong>{{ money(order.package.declared_value) }}</strong></span>
+            <!-- Distribution : chèques, plis et colis remis ensemble, une course par type -->
+            <span v-if="group.length > 1" class="block">
+              <Icone nom="course" taille="petite" class="inline align-[-0.15em]" /> Remis ensemble :
+              <template v-for="(g, i) in group" :key="g.id"><template v-if="i">, </template><strong v-if="g.id === order.id">{{ shipmentLabel(g) }} (cette course)</strong><RouterLink v-else :to="`${auth.homeRoute}/courses/${g.id}`" class="underline">{{ shipmentLabel(g) }} · {{ g.tracking_code }} · {{ g.status_label }}</RouterLink></template>
+            </span>
           </div>
           <div v-if="order.is_shipping" class="sm:col-span-4 rounded bg-indigo-50 text-indigo-900 p-2">
             <Icone nom="expedition" taille="petite" class="inline align-[-0.15em]" /> <strong>Expédition</strong> ·
@@ -140,8 +161,13 @@
             <p>{{ order.package.description || '—' }}<span v-if="order.package.is_express"> · Express</span><span v-if="order.package.is_fragile"> · Fragile</span><span v-if="order.package.weight_kg"> · {{ order.package.weight_kg }} kg</span></p>
             <p v-if="order.package.merchant_note" class="text-slate-600">Instruction : {{ order.package.merchant_note }}</p>
           </div>
+          <!-- Décharge : signée par le destinataire, photographiée par le livreur, puis rendue au client -->
+          <div v-if="order.package.requires_discharge" class="sm:col-span-2 rounded-lg bg-indigo-50 p-3 text-indigo-950">
+            <p class="flex items-center gap-1.5 font-semibold"><Icone nom="decharge" taille="petite" />Décharge</p>
+            <p v-if="order.package.discharge_note">Précision : {{ order.package.discharge_note }}</p>
+            <p>{{ dischargeState }}</p>
+          </div>
           <div><p class="text-slate-600">Tentatives</p><p>{{ order.attempts_count }} / {{ order.max_attempts }}</p></div>
-          <div v-if="order.merchant"><p class="text-slate-600">Client</p><p>{{ order.merchant.business_name }}</p></div>
         </div>
 
         <div v-if="order.items?.length" class="card p-4 text-sm">
@@ -171,7 +197,7 @@
       <!-- Actions -->
       <div class="space-y-4">
         <div v-if="isDispatcher && !isFinal" class="card p-4 space-y-3">
-          <h2 class="font-semibold">Dispatch</h2>
+          <h2 class="font-semibold">Assigner</h2>
           <p v-if="order.merchant_decision" class="rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
             <Icone nom="client" taille="petite" class="inline align-[-0.15em]" /> {{ order.merchant_decision.by || 'Le client' }} a décidé : {{ order.merchant_decision.kind === 'redeliver' ? `relivrer le ${date(order.merchant_decision.date)}` : 'faire revenir le colis' }}
           </p>
@@ -202,7 +228,7 @@
           <button v-if="nextStatuses.length" class="btn-secondary w-full" @click="openStatus(nextStatuses)">Changer le statut…</button>
         </div>
 
-        <!-- Note de suivi de l'équipe (Réglages › Motifs) -->
+        <!-- Motif de suivi de l'équipe (Réglages › Motifs) -->
         <OrderFollowUp v-if="canFollowUp" :order="order" @changed="(o) => (order = o)" />
         <OrderRenew v-if="canRenew" :key="order.id" :order="order" />
 
@@ -251,17 +277,7 @@
       <StatusChangeForm v-if="statusModal.open" :order="order" :choices="statusModal.choices" @done="statusDone" />
     </Modal>
 
-    <Modal :open="editModal" title="Modifier la livraison" @close="editModal = false">
-      <form class="space-y-3" @submit.prevent="saveEdit">
-        <div><label class="label">Téléphone</label><input v-model="edit.recipient_phone" class="input" required></div>
-        <div><label class="label">Second téléphone</label><input v-model="edit.recipient_phone2" class="input"></div>
-        <CommuneQuartier id="edit-lieu" v-model="edit.delivery_zone_id" :zones="zones" required stacked @added="(z) => zones.push(z)" />
-        <div><label class="label">Adresse</label><input v-model="edit.delivery_address" class="input"></div>
-        <div><label class="label">Repère</label><input v-model="edit.delivery_landmark" class="input"></div>
-        <p v-if="editError" class="field-error">{{ editError }}</p>
-        <button class="btn-primary w-full">Enregistrer</button>
-      </form>
-    </Modal>
+    <OrderEditPanel :order="editing ? order : null" @close="editing = false" @saved="editSaved" @refreshed="order = $event" />
 
     <LostParcelDialog :open="losing" :order="order" :couriers="couriers" @close="losing = false" @declared="declaredLost" />
     <OrderDecision :open="deciding" :order="order" :couriers="couriers" @close="deciding = false" @decided="decided" />
@@ -274,13 +290,13 @@
 <script setup>
 import Icone from '../../components/ui/Icone.vue'
 import SearchSelect from '../../components/SearchSelect.vue'
-import CommuneQuartier from '../../components/CommuneQuartier.vue'
 import { madSuffix } from '../../utils/mad'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import http, { apiErrorMessage } from '../../bootstrap/axios'
 import StatusBadge from '../../components/StatusBadge.vue'
 import OrderTimeline from '../../components/OrderTimeline.vue'
+import ProposalCard from '../../components/ProposalCard.vue'
 import Modal from '../../components/Modal.vue'
 import OrderDecision from '../../components/OrderDecision.vue'
 import LostParcelDialog from '../../components/LostParcelDialog.vue'
@@ -292,12 +308,14 @@ import { useAuthStore } from '../../stores/auth'
 import { useToastStore } from '../../stores/toasts'
 import { orderChanges, lastOrderChange } from '../../composables/useRealtime'
 import DepartmentTrace from '../../components/departments/DepartmentTrace.vue'
-import { date, dateTime, isCollect, money, shipmentLabel, telLink } from '../../utils/format'
+import { date, dateTime, hour, isCollect, money, shipmentLabel, telLink } from '../../utils/format'
 import { activityBadge } from '../../utils/activities'
 import SupplementsModal from '../../components/SupplementsModal.vue'
 import OrderRatings from '../../components/OrderRatings.vue'
 import OrderFollowUp from '../../components/OrderFollowUp.vue'
 import OrderRenew from '../../components/OrderRenew.vue'
+import OrderEditPanel from '../../components/orders/OrderEditPanel.vue'
+import { canEditOrder } from '../../utils/orderEdit'
 import { ASSIGNABLE, ASSIGNMENT_LABELS, BEFORE_PICKUP, FINAL, TRANSITIONS, isWarehouseStep } from '../../utils/workflow'
 import { confirmDialog, promptDialog } from '../../composables/useDialog'
 
@@ -318,6 +336,7 @@ const auth = useAuthStore()
 const toasts = useToastStore()
 
 const order = ref(null)
+const group = ref([])
 const error = ref('')
 const supplementOpen = ref(false)
 const proofLabel = computed(() => {
@@ -343,13 +362,10 @@ function decided() {
   toasts.success('Décision enregistrée.')
   load()
 }
-const zones = ref([])
 const assignment = reactive({ pickup: null, delivery: null, return: null })
 const note = reactive({ text: '', internal: false })
 const statusModal = reactive({ open: false, choices: [] })
-const editModal = ref(false)
-const edit = reactive({})
-const editError = ref('')
+const editing = ref(false)
 const courierMessages = ref([])
 
 const isMerchant = computed(() => !!auth.user?.merchant_id)
@@ -357,9 +373,18 @@ const isStaff = computed(() => !isMerchant.value)
 const isDispatcher = computed(() => auth.can('orders.dispatch'))
 const canManageExpenses = computed(() => auth.can('orders.dispatch') || auth.can('finance.manage'))
 const isFinal = computed(() => FINAL.includes(order.value?.status))
+// Décharge : où elle en est (à signer, signée chez le livreur, sur un bon, rendue au client)
+const dischargeState = computed(() => {
+  const p = order.value?.package
+  if (!p?.requires_discharge) return ''
+  if (p.discharge_returned_at) return `Décharge signée ${isStaff.value ? 'rendue au client' : 'rendue'} le ${dateTime(p.discharge_returned_at)}.`
+  if (order.value.status !== 'delivered') return 'À faire signer par le destinataire : le livreur la photographie pour valider la livraison.'
+  if (p.discharge_slip_id) return 'Signée et photographiée ; sur un bon de remise, en route vers le client.'
+  return isStaff.value ? 'Signée et photographiée ; à rendre au client (Retours clients › Décharges à rendre).' : 'Signée et photographiée ; elle vous sera rapportée.'
+})
 const canFollowUp = computed(() => isStaff.value && !isFinal.value && auth.can(['orders.dispatch', 'orders.create']))
 const canRenew = computed(() => auth.can('orders.create') && ['returned', 'cancelled', 'delivery_failed'].includes(order.value?.status))
-const canEditDelivery = computed(() => !isFinal.value && order.value?.status !== 'out_for_delivery' && (isMerchant.value || isDispatcher.value))
+const canEdit = computed(() => canEditOrder(order.value, auth))
 const assignableTypes = computed(() => Object.keys(ASSIGNABLE).filter((type) => {
   if (!ASSIGNABLE[type].includes(order.value.status)) return false
   // Commande d'entrepôt : ni ramassage ni retour au client ; livraison une fois préparée
@@ -387,6 +412,7 @@ async function load() {
   try {
     const { data } = await http.get(`/orders/${route.params.id}`)
     order.value = data.data
+    group.value = data.group || []
     if (isDispatcher.value) courierMessages.value = (await http.get(`/orders/${route.params.id}/courier-messages`)).data.data
   } catch (e) {
     error.value = apiErrorMessage(e)
@@ -494,29 +520,10 @@ async function requestReturn() {
   }
 }
 
-async function openEdit() {
-  if (!zones.value.length) zones.value = (await http.get('/zones')).data.data
-  Object.assign(edit, {
-    recipient_phone: order.value.recipient.phone,
-    recipient_phone2: order.value.recipient.phone2,
-    delivery_zone_id: order.value.delivery.zone_id,
-    delivery_address: order.value.delivery.address,
-    delivery_landmark: order.value.delivery.landmark,
-  })
-  editError.value = ''
-  editModal.value = true
-}
-
-async function saveEdit() {
-  try {
-    const payload = Object.fromEntries(Object.entries(edit).filter(([, v]) => v !== null && v !== ''))
-    const { data } = await http.patch(`/orders/${order.value.id}`, payload)
-    order.value = data.data
-    editModal.value = false
-    toasts.success('Course modifiée.')
-  } catch (e) {
-    editError.value = apiErrorMessage(e)
-  }
+function editSaved(updated) {
+  order.value = updated
+  editing.value = false
+  toasts.success('Course modifiée.')
 }
 
 async function loadCouriers() {

@@ -14,6 +14,7 @@ use App\Models\Hub;
 use App\Models\User;
 use App\Models\UserAccountEvent;
 use App\Models\Zone;
+use App\Services\Accounts\AccountRemoval;
 use App\Services\Assignment\MadCouriers;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -65,17 +66,22 @@ class UserController extends Controller
     }
 
     /** Onglets de la page Utilisateurs */
-    public const SCOPES = ['team', 'couriers', 'merchants', 'suspended', 'inactive'];
+    public const SCOPES = ['team', 'couriers', 'merchants', 'suspended', 'inactive', 'archived'];
 
     /** Sans connexion depuis ce nombre de jours : compte « à vérifier » */
     public const INACTIVE_DAYS = 30;
 
     /**
      * Comptes d'un onglet : équipe (ni livreur ni client), livreurs, comptes clients, suspendus, à vérifier (actifs,
-     * jamais connectés ou sans connexion depuis INACTIVE_DAYS jours).
+     * jamais connectés ou sans connexion depuis INACTIVE_DAYS jours), supprimés (archivés : seulement dans leur onglet).
      */
     public static function scope(Builder $query, string $scope): Builder
     {
+        if ($scope === 'archived') {
+            return $query->whereNotNull('archived_at');
+        }
+        $query->whereNull('archived_at');
+
         return match ($scope) {
             'team' => $query->whereNull('merchant_id')->whereDoesntHave('roles', fn ($q) => $q->where('name', Role::Courier->value)),
             'couriers' => $query->whereHas('roles', fn ($q) => $q->where('name', Role::Courier->value)),
@@ -92,7 +98,7 @@ class UserController extends Controller
         Gate::authorize('viewAny', User::class);
         $base = fn () => User::query()->forCompany($request->user()->company_id);
         $count = fn (string $scope) => self::scope($base(), $scope)->count();
-        $roles = $base()->with('roles:id,name')->get(['id', 'status', 'merchant_id', 'last_login_at'])
+        $roles = $base()->whereNull('archived_at')->with('roles:id,name')->get(['id', 'status', 'merchant_id', 'last_login_at'])
             ->groupBy(fn (User $u) => $u->roles->first()?->name ?? 'none')
             ->map(fn ($list) => ['total' => $list->count(), 'active' => $list->where('status', UserStatus::Active)->count(), 'suspended' => $list->where('status', UserStatus::Suspended)->count()]);
         $active = fn () => $base()->where('status', UserStatus::Active->value);
@@ -278,14 +284,33 @@ class UserController extends Controller
         }
     }
 
-    public function destroy(Request $request, User $user): JsonResponse
+    /**
+     * Ce que ferait la suppression : définitive (aucun historique) ou archivage anonymisé, et ce qui l'empêche.
+     */
+    public function removal(Request $request, User $user, AccountRemoval $removal): JsonResponse
     {
         abort_if($request->user()->is($user), 403, 'Vous ne pouvez pas supprimer votre propre compte.');
         Gate::authorize('delete', $user);
 
-        $user->tokens()->delete();
-        $user->delete();
+        return response()->json(['data' => $removal->preview($user)]);
+    }
 
-        return response()->json(null, 204);
+    /**
+     * Supprime le compte : définitivement s'il n'a aucun historique, sinon anonymisé et archivé (les courses,
+     * la caisse et la paie restent justes). Refusé tant qu'il reste des courses, des colis ou de l'argent à régler.
+     */
+    public function destroy(Request $request, User $user, AccountRemoval $removal): JsonResponse
+    {
+        abort_if($request->user()->is($user), 403, 'Vous ne pouvez pas supprimer votre propre compte.');
+        Gate::authorize('delete', $user);
+
+        $mode = $removal->remove($user, $request->user());
+
+        return response()->json(['data' => [
+            'mode' => $mode,
+            'message' => $mode === AccountRemoval::DELETE
+                ? 'Compte supprimé définitivement.'
+                : 'Compte supprimé : ses données personnelles sont effacées, son historique est conservé.',
+        ]]);
     }
 }

@@ -1,7 +1,7 @@
 import Echo from 'laravel-echo'
 import Pusher from 'pusher-js'
 import { getToken } from './session'
-import { nativeApp, siteOrigin } from '../native'
+import { nativeApp, preprodHeaders, siteOrigin } from '../native'
 
 let echo = null
 
@@ -31,6 +31,7 @@ export function useEcho() {
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${getToken()}`,
+        ...preprodHeaders(),
       },
     },
   })

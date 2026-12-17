@@ -17,7 +17,12 @@
       <p v-if="order.status === 'delivered' && order.delivery.first_date && order.delivery.scheduled_date && order.delivery.first_date !== order.delivery.scheduled_date" class="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700">
         Livrée le <strong>{{ longDay(order.delivery.scheduled_date) }}</strong> · prévue d'abord le {{ longDay(order.delivery.first_date) }}
       </p>
-      <p v-if="plannedDay" class="flex items-center gap-2 rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-900"><StatusIcon name="calendar" class="h-4 w-4 shrink-0" /><span>Livraison prévue le <strong>{{ plannedDay }}</strong></span></p>
+      <p v-if="plannedDay" class="flex items-center gap-2 rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-900"><StatusIcon name="calendar" class="h-4 w-4 shrink-0" /><span>Livraison prévue le <strong>{{ plannedDay }}</strong><template v-if="order.delivery.time"> à <strong>{{ clockTime(order.delivery.time) }}</strong></template></span></p>
+      <p v-else-if="order.delivery.time && !isFinal" class="flex items-center gap-2 rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-900"><Icone nom="rappel" taille="petite" /><span>Le destinataire veut être livré à <strong>{{ clockTime(order.delivery.time) }}</strong></span></p>
+      <!-- Consignes du destinataire données au livreur -->
+      <div v-if="order.instructions?.length && !isFinal" class="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700 space-y-0.5">
+        <p v-for="c in order.instructions" :key="c.id">{{ c.label }}<template v-if="c.note"> : <strong>{{ c.note }}</strong></template></p>
+      </div>
 
       <!-- Note de suivi de l'agence, quand elle est montrée au client (Réglages › Motifs) -->
       <p v-if="order.follow_up" class="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700"><Icone nom="epingle" taille="petite" class="inline align-[-0.15em]" /> <strong>{{ order.follow_up.label }}</strong><template v-if="order.follow_up.note"> · {{ order.follow_up.note }}</template></p>
@@ -33,8 +38,11 @@
       </div>
       <p v-else-if="order.approval?.approved_at" class="text-xs text-slate-600">Validée par {{ order.approval.approved_by || 'le chef de service' }}.</p>
 
+      <!-- Report ou retour signalé par le livreur : le client confirme ou refuse -->
+      <ProposalCard v-if="order.proposal" mobile :order-id="order.id" :proposal="order.proposal" @updated="(o) => (order = o)" />
+
       <!-- Échec de livraison : la décision d'abord (seulement si elle est encore attendue) -->
-      <div v-if="order.needs_decision" class="grid grid-cols-2 gap-2">
+      <div v-if="order.needs_decision && !order.proposal" class="grid grid-cols-2 gap-2">
         <button class="m-btn-primary py-3" @click="openReschedule"><Icone nom="date" />Reporter</button>
         <button class="m-btn-secondary py-3" @click="openEdit(true)"><Icone nom="modifier" />Corriger et relivrer</button>
         <button class="m-btn-secondary py-3 col-span-2" @click="sheet = 'return'"><Icone nom="retour" />Faire revenir le colis</button>
@@ -275,15 +283,8 @@
       </div>
     </BottomSheet>
 
-    <BottomSheet :open="sheet === 'edit'" title="Modifier la livraison" @close="sheet = null">
-      <div class="space-y-3">
-        <div><label class="m-label">Téléphone</label><input v-model="edit.recipient_phone" class="m-input" inputmode="tel"></div>
-        <div><label class="m-label">Autre numéro</label><input v-model="edit.recipient_phone2" class="m-input" inputmode="tel"></div>
-        <CommuneQuartier id="edit-lieu" v-model="edit.delivery_zone_id" :zones="zones" required mobile stacked />
-        <div><label class="m-label">Adresse</label><input v-model="edit.delivery_address" class="m-input"></div>
-        <div><label class="m-label">Repère</label><input v-model="edit.delivery_landmark" class="m-input"></div>
-        <button class="m-btn-primary" :disabled="busy" @click="doEdit">Enregistrer</button>
-      </div>
+    <BottomSheet :open="sheet === 'edit'" title="Modifier la course" @close="sheet = null">
+      <OrderEditForm :order="order" mobile @saved="editSaved" @refreshed="order = $event" @cancel="sheet = null" />
     </BottomSheet>
   </div>
   <p v-else class="text-center text-slate-400 py-10">{{ error || 'Chargement…' }}</p>
@@ -291,12 +292,14 @@
 
 <script setup>
 import Icone from '../../components/ui/Icone.vue'
-import CommuneQuartier from '../../components/CommuneQuartier.vue'
+import OrderEditForm from '../../components/orders/OrderEditForm.vue'
+import { canEditOrder } from '../../utils/orderEdit'
 import CancelReasonPicker from '../../components/CancelReasonPicker.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import http, { apiErrorMessage } from '../../bootstrap/axios'
 import OrderTimeline from '../../components/OrderTimeline.vue'
+import ProposalCard from '../../components/ProposalCard.vue'
 import OrderProgress from '../../components/mobile/OrderProgress.vue'
 import ColorIcon from '../../components/mobile/ColorIcon.vue'
 import MerchantHistory from '../../components/mobile/MerchantHistory.vue'
@@ -309,7 +312,7 @@ import { useAuthStore } from '../../stores/auth'
 import { useToastStore } from '../../stores/toasts'
 import { orderChanges, lastOrderChange } from '../../composables/useRealtime'
 import DepartmentTrace from '../../components/departments/DepartmentTrace.vue'
-import { localPhone, money, shipmentLabel, telLink, today } from '../../utils/format'
+import { hour as clockTime, localPhone, money, shipmentLabel, telLink, today } from '../../utils/format'
 import { BEFORE_PICKUP, FINAL } from '../../utils/workflow'
 import { siteOrigin } from '../../native'
 import StarRating from '../../components/StarRating.vue'
@@ -329,8 +332,6 @@ const error = ref('')
 const sheet = ref(null)
 const busy = ref(false)
 const noteText = ref('')
-const zones = ref([])
-const edit = reactive({})
 const reschedule = reactive({ delivery_scheduled_date: null, note: '' })
 // Jours de relivraison : mêmes règles que la nouvelle course (« Aujourd'hui » grisé si la journée est fermée)
 const { when, options: deliveryOptions, closed, closedReason, minDate, summary: dateSummary, isChosen: dateChosen, load: loadDeliveryDay, reset: resetDate } = useDeliveryDate(reschedule)
@@ -386,9 +387,9 @@ const expensesTotal = computed(() => (order.value.expenses || []).filter((e) => 
 const shippingFee = computed(() => (order.value.is_shipping ? (order.value.shipping.fee ?? order.value.shipping.fee_estimate ?? 0) : 0))
 const net = computed(() => (collected.value ?? order.value.amounts.cod_amount) - order.value.amounts.total_fees - shippingFee.value - expensesTotal.value)
 const showNet = computed(() => order.value.status === 'delivered' || !isFinal.value)
-const trackingUrl = computed(() => `${siteOrigin()}/suivi/${order.value.tracking_code}`)
+const trackingUrl = computed(() => `${siteOrigin()}/suivi/${order.value.tracking_key || order.value.tracking_code}`)
 const beforePickup = computed(() => BEFORE_PICKUP.includes(order.value?.status))
-const canEdit = computed(() => !isFinal.value && order.value?.status !== 'out_for_delivery')
+const canEdit = computed(() => canEditOrder(order.value, auth))
 
 // Décision prise par le client (report sans livreur reparti) : encore modifiable
 const canChangeDecision = computed(() => !!order.value.decision_editable)
@@ -402,7 +403,7 @@ function openReschedule() {
 
 const whatsappShare = computed(() => {
   const o = order.value
-  const text = `Bonjour, votre commande ${auth.user?.merchant?.business_name || ''} sera livrée bientôt.\nSuivi : ${siteOrigin()}/suivi/${o.tracking_code}\nCode de livraison à donner au livreur : ${o.delivery_code}`
+  const text = `Bonjour, votre commande ${auth.user?.merchant?.business_name || ''} sera livrée bientôt.\nSuivi : ${siteOrigin()}/suivi/${o.tracking_key || o.tracking_code}\nCode de livraison à donner au livreur : ${o.delivery_code}`
   return `https://wa.me/${o.recipient.phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`
 })
 
@@ -477,16 +478,8 @@ const cancelCode = ref(null)
 const doCancel = () => run(() => http.post(`/orders/${order.value.id}/status`, { status: 'cancelled', cancel_reason_code: cancelCode.value, cancel_reason: noteText.value || undefined }), 'Course annulée.')
 const doNote = () => run(() => http.post(`/orders/${order.value.id}/notes`, { note: noteText.value }), 'Message envoyé.')
 
-async function openEdit(thenRedeliver = false) {
+function openEdit(thenRedeliver = false) {
   relivrer.value = thenRedeliver === true
-  if (!zones.value.length) zones.value = (await http.get('/zones')).data.data
-  Object.assign(edit, {
-    recipient_phone: order.value.recipient.phone,
-    recipient_phone2: order.value.recipient.phone2 || '',
-    delivery_zone_id: order.value.delivery.zone_id,
-    delivery_address: order.value.delivery.address || '',
-    delivery_landmark: order.value.delivery.landmark || '',
-  })
   sheet.value = 'edit'
 }
 
@@ -505,12 +498,10 @@ async function doRenew() {
   }
 }
 
-async function doEdit() {
-  if (!edit.delivery_zone_id) return toasts.error('Choisissez la commune puis le quartier de livraison.')
-  await run(
-    () => http.patch(`/orders/${order.value.id}`, Object.fromEntries(Object.entries(edit).filter(([, v]) => v !== ''))),
-    'Livraison modifiée.',
-  )
+function editSaved(updated) {
+  order.value = updated
+  sheet.value = null
+  toasts.success('Course modifiée.')
   // Adresse corrigée : reste à choisir le jour de la nouvelle livraison
   if (relivrer.value && order.value.needs_decision) openReschedule()
   relivrer.value = false

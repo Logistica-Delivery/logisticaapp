@@ -85,7 +85,7 @@ class MessagingTest extends TestCase
         $this->assertSame(MessageStatus::Sent, $toRecipient->status);
         $this->assertSame($order->delivery_code, $toRecipient->payload[3]);
         $this->assertStringContainsString('12 000 F', $toRecipient->body);
-        $this->assertStringContainsString(url('/suivi/'.$order->tracking_code), $toRecipient->body);
+        $this->assertStringContainsString(url($order->trackingPath()), $toRecipient->body);
 
         $this->move($order, 'delivered')->assertOk();
 
@@ -125,7 +125,7 @@ class MessagingTest extends TestCase
         ])->assertOk();
 
         $incident = OutboundMessage::where('template_name', 'incident_livraison')->sole();
-        $this->assertSame('livraison impossible, Destinataire injoignable, Appelé 3 fois', $incident->payload[3]);
+        $this->assertSame('livraison impossible, Le destinataire ne répond pas au téléphone, Appelé 3 fois', $incident->payload[3]);
         $this->assertSame(url('/marchand/courses/'.$order->id), $incident->payload[4]);
     }
 

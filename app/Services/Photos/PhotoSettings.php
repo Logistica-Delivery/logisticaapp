@@ -11,8 +11,8 @@ use App\Models\Company;
  */
 class PhotoSettings
 {
-    /** Documents passés au scanner : accusé ou décharge, tickets et reçus, remise des retours, véhicule */
-    public const SCAN = ['delivery_proof', 'receipts', 'returns', 'vehicle'];
+    /** Documents passés au scanner : accusé ou décharge, tickets et reçus, remise des retours, véhicule, contrats */
+    public const SCAN = ['delivery_proof', 'receipts', 'returns', 'vehicle', 'contract'];
 
     public const MODES = ['color', 'gray', 'bw'];
 
@@ -23,7 +23,7 @@ class PhotoSettings
     public const RESOLUTIONS = ['standard' => 2000, 'high' => 3000];
 
     public const DEFAULTS = [
-        'scan' => ['delivery_proof' => true, 'receipts' => true, 'returns' => true, 'vehicle' => true],
+        'scan' => ['delivery_proof' => true, 'receipts' => true, 'returns' => true, 'vehicle' => true, 'contract' => true],
         'mode' => 'color',
         'quality_check' => 'block',
         'keep_original' => true,

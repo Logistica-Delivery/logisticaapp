@@ -2,12 +2,14 @@
 
 namespace App\Services\Couriers;
 
+use App\Enums\AssignmentStatus;
 use App\Enums\AssignmentType;
 use App\Models\Courier;
 use App\Models\CourierLocation;
 use App\Models\Order;
 use App\Models\OrderAssignment;
 use App\Services\Orders\DeliveryDayRule;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -19,7 +21,9 @@ use Illuminate\Support\Facades\DB;
  *    des livraisons déjà faites dans le même quartier ; sinon inconnue (placée à la fin) ;
  *  - livraisons à la même adresse (moins de SAME_PLACE_METERS) : un seul arrêt ;
  *  - colis express d'abord, puis le plus court chemin (plus proche voisin, puis amélioré en décroisant les trajets) ;
- *  - un colis est toujours ramassé avant d'être livré : sa livraison ne passe jamais avant son ramassage.
+ *  - un colis est toujours ramassé avant d'être livré : sa livraison ne passe jamais avant son ramassage ;
+ *  - itinéraire déjà organisé : une nouvelle mission y est placée toute seule, là où elle rallonge le moins le trajet ;
+ *  - arrêt fait avant un autre qui le précédait : on propose au livreur de réorganiser la suite (jamais d'office).
  */
 class CourierRoute
 {
@@ -37,10 +41,23 @@ class CourierRoute
      */
     public function show(Courier $courier, ?float $lat = null, ?float $lng = null): array
     {
-        $stops = $this->group($this->assignments($courier));
+        $stops = $this->placed($courier, $this->group($this->assignments($courier)), $lat, $lng);
         $ordered = $stops->sortBy(fn (array $s) => [$s['position'] === null ? 1 : 0, $s['position'] ?? 0, $s['first_assigned']])->values();
 
-        return $this->present($ordered, $lat, $lng);
+        return $this->present($ordered, $lat, $lng, $this->deviated($courier, $ordered));
+    }
+
+    /**
+     * Place les nouvelles missions dans un itinéraire déjà organisé (liste des missions du livreur) : rien à faire
+     * le plus souvent, vérifié en une requête.
+     */
+    public function placeNew(Courier $courier): void
+    {
+        $counts = OrderAssignment::query()->where('courier_id', $courier->id)->active()
+            ->selectRaw('COUNT(route_position) AS placed, COUNT(*) AS total')->first();
+        if ((int) $counts->placed > 0 && (int) $counts->placed < (int) $counts->total) {
+            $this->placed($courier, $this->group($this->assignments($courier)));
+        }
     }
 
     /**
@@ -111,12 +128,15 @@ class CourierRoute
                     break;
                 }
             }
+            $fresh = $a->route_position === null ? [$a->id] : [];
             $item = [
                 'assignment_id' => $a->id,
                 'order_id' => $order->id,
                 // pickup (ramasser ou collecter), delivery (livrer), return (rendre au client)
                 'type' => $a->type->value,
                 'tracking_code' => $order->tracking_code,
+                // Retours d'un même client : un seul écran pour tous ses colis
+                'merchant_id' => $order->merchant_id,
                 // Chez qui l'on passe : le destinataire pour une livraison, le client sinon
                 'recipient' => $delivery ? ($order->recipient_name ?: $order->recipient_phone) : ($order->merchant?->business_name ?: $order->pickup_contact_name),
                 'is_express' => (bool) $order->is_express,
@@ -126,14 +146,20 @@ class CourierRoute
             ];
             if ($key !== null) {
                 $stops[$key]['assignment_ids'][] = $a->id;
+                $stops[$key]['new_ids'] = [...$stops[$key]['new_ids'], ...$fresh];
                 $stops[$key]['orders'][] = $item;
                 $stops[$key]['is_express'] = $stops[$key]['is_express'] || $item['is_express'];
+                $stops[$key]['in_progress'] = $stops[$key]['in_progress'] || $a->status === AssignmentStatus::InProgress;
+                $stops[$key]['inserted'] = $stops[$key]['inserted'] || $a->route_inserted_at !== null;
+                $stops[$key]['planned_at'] = max($stops[$key]['planned_at'], $a->route_planned_at?->timestamp);
                 $stops[$key]['position'] = min(array_filter([$stops[$key]['position'], $a->route_position], fn ($v) => $v !== null) ?: [null]);
 
                 continue;
             }
             $stops[] = [
                 'assignment_ids' => [$a->id],
+                // Missions pas encore placées dans l'itinéraire
+                'new_ids' => $fresh,
                 'orders' => [$item],
                 'address' => trim(implode(', ', array_filter($delivery ? [$order->delivery_address, $order->delivery_landmark] : [$order->pickup_address, $order->pickup_landmark]))) ?: null,
                 'zone' => $delivery ? $order->deliveryZone?->name : $order->pickupZone?->name,
@@ -143,10 +169,121 @@ class CourierRoute
                 'is_express' => $item['is_express'],
                 'position' => $a->route_position,
                 'first_assigned' => $a->assigned_at?->timestamp ?? 0,
+                // Le livreur est en route vers cet arrêt (ramassage commencé, colis sorti en livraison)
+                'in_progress' => $a->status === AssignmentStatus::InProgress,
+                // Placé tout seul depuis la dernière organisation
+                'inserted' => $a->route_inserted_at !== null,
+                'planned_at' => $a->route_planned_at?->timestamp,
             ];
         }
 
         return collect($stops);
+    }
+
+    /**
+     * Itinéraire déjà organisé : les nouvelles missions y prennent place toutes seules, chacune là où elle rallonge
+     * le moins le trajet (à vol d'oiseau), sans déranger l'ordre choisi par le livreur.
+     *  - express : parmi les express du début ; les autres : après eux ;
+     *  - jamais devant l'arrêt vers lequel le livreur est déjà en route ;
+     *  - sans position : à la fin.
+     * Itinéraire pas encore organisé : rien ne change (ordre d'arrivée des missions).
+     *
+     * @param  Collection<int, array<string, mixed>>  $stops
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function placed(Courier $courier, Collection $stops, ?float $lat = null, ?float $lng = null): Collection
+    {
+        $path = $stops->filter(fn (array $s) => $s['position'] !== null)->sortBy(fn (array $s) => [$s['position'], $s['first_assigned']])->values()->all();
+        if ($path === [] || $stops->every(fn (array $s) => $s['new_ids'] === [])) {
+            return $stops;
+        }
+        // Départ : la position donnée, sinon la dernière connue du livreur
+        if ($lat === null || $lng === null) {
+            [$lat, $lng] = [$courier->current_lat, $courier->current_lng];
+        }
+        $from = $lat !== null && $lng !== null ? ['lat' => (float) $lat, 'lng' => (float) $lng] : null;
+        $first = $path[0]['position'];
+        $plannedAt = max(array_column($path, 'planned_at'));
+
+        foreach ($stops->filter(fn (array $s) => $s['position'] === null)->sortBy('first_assigned') as $stop) {
+            array_splice($path, $this->cheapestPlace($path, $stop, $from), 0, [$stop]);
+        }
+        // Numéros à la suite de ceux des arrêts déjà faits : un arrêt fait reste « avant » ceux qui restent
+        $path = $this->pickupFirst(collect($path))->values()->map(fn (array $s, int $i) => [...$s, 'position' => $first + $i]);
+
+        DB::transaction(function () use ($path, $plannedAt) {
+            $now = now();
+            foreach ($path as $stop) {
+                OrderAssignment::query()->whereIn('id', $stop['assignment_ids'])->update(['route_position' => $stop['position']]);
+                if ($stop['new_ids'] !== []) {
+                    OrderAssignment::query()->whereIn('id', $stop['new_ids'])
+                        ->update(['route_inserted_at' => $now, 'route_planned_at' => $plannedAt ? $this->at($plannedAt) : $now]);
+                }
+            }
+        });
+
+        return $path->map(fn (array $s) => [...$s, 'inserted' => $s['inserted'] || $s['new_ids'] !== [], 'new_ids' => []]);
+    }
+
+    /**
+     * Place d'un nouvel arrêt dans le trajet : celle qui ajoute le moins de distance.
+     *
+     * @param  list<array<string, mixed>>  $path
+     * @param  array<string, mixed>  $stop
+     * @param  array{lat: float, lng: float}|null  $from
+     */
+    private function cheapestPlace(array $path, array $stop, ?array $from): int
+    {
+        $count = count($path);
+        if ($stop['lat'] === null) {
+            return $count;
+        }
+        $express = 0;
+        while ($express < $count && $path[$express]['is_express']) {
+            $express++;
+        }
+        $busy = $path[0]['in_progress'] ? 1 : 0;
+        [$min, $max] = $stop['is_express'] ? [$busy, max($busy, $express)] : [max($busy, $express), $count];
+
+        $d = fn (array $a, array $b) => CourierLocation::distance($a['lat'], $a['lng'], $b['lat'], $b['lng']);
+        $located = fn (array $s) => $s['lat'] !== null;
+        [$best, $bestCost] = [$max, INF];
+        for ($i = $min; $i <= $max; $i++) {
+            // Voisins situés : les arrêts sans position ne comptent pas dans le trajet
+            $before = collect(array_slice($path, 0, $i))->last($located) ?? $from;
+            $after = collect(array_slice($path, $i))->first($located);
+            $cost = match (true) {
+                $before !== null && $after !== null => $d($before, $stop) + $d($stop, $after) - $d($before, $after),
+                $before !== null => $d($before, $stop),
+                $after !== null => $d($stop, $after),
+                default => 0,
+            };
+            if ($cost < $bestCost) {
+                [$best, $bestCost] = [$i, $cost];
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * Le livreur s'est-il écarté de l'ordre ? Oui s'il a fait, depuis la dernière organisation, un arrêt placé après
+     * un arrêt qui reste à faire.
+     *
+     * @param  Collection<int, array<string, mixed>>  $ordered
+     */
+    private function deviated(Courier $courier, Collection $ordered): bool
+    {
+        $remaining = $ordered->filter(fn (array $s) => $s['position'] !== null && $s['planned_at'] !== null);
+        if ($remaining->count() < 2) {
+            return false;
+        }
+
+        return OrderAssignment::query()->where('courier_id', $courier->id)
+            ->whereIn('status', [AssignmentStatus::Completed->value, AssignmentStatus::Failed->value])
+            ->where('route_planned_at', $this->at($remaining->max('planned_at')))
+            ->where('route_position', '>', $remaining->min('position'))
+            ->exists();
     }
 
     /**
@@ -343,6 +480,11 @@ class CourierRoute
         return array_values(array_slice($points, $offset));
     }
 
+    private function at(int $timestamp): Carbon
+    {
+        return Carbon::createFromTimestamp($timestamp, config('app.timezone'));
+    }
+
     /**
      * Ordre gardé sur les missions : chaque arrêt prend sa place (1, 2, 3…).
      *
@@ -351,12 +493,12 @@ class CourierRoute
      */
     private function save(Collection $ordered): Collection
     {
-        $ordered = $ordered->values()->map(fn (array $s, int $i) => [...$s, 'position' => $i + 1]);
+        $ordered = $ordered->values()->map(fn (array $s, int $i) => [...$s, 'position' => $i + 1, 'inserted' => false, 'new_ids' => []]);
         DB::transaction(function () use ($ordered) {
             $now = now();
             foreach ($ordered as $stop) {
                 OrderAssignment::query()->whereIn('id', $stop['assignment_ids'])
-                    ->update(['route_position' => $stop['position'], 'route_planned_at' => $now]);
+                    ->update(['route_position' => $stop['position'], 'route_planned_at' => $now, 'route_inserted_at' => null]);
             }
         });
 
@@ -367,7 +509,7 @@ class CourierRoute
      * @param  Collection<int, array<string, mixed>>  $ordered
      * @return array<string, mixed>
      */
-    private function present(Collection $ordered, ?float $lat, ?float $lng): array
+    private function present(Collection $ordered, ?float $lat, ?float $lng, bool $offRoute = false): array
     {
         $from = $lat !== null && $lng !== null ? [$lat, $lng] : null;
         $total = 0;
@@ -392,14 +534,27 @@ class CourierRoute
                 'precision' => $s['precision'],
                 'is_express' => $s['is_express'],
                 'placed' => $s['position'] !== null,
+                // Placé tout seul dans l'itinéraire depuis la dernière organisation
+                'inserted' => $s['inserted'],
+                'in_progress' => $s['in_progress'],
                 'leg_meters' => $leg,
             ];
         })->all();
+        $organized = collect($stops)->contains('placed', true);
+        $next = $organized ? (collect($stops)->firstWhere('in_progress', true) ?? $stops[0]) : null;
 
         return [
             'stops' => $stops,
             'total_meters' => $total,
             'unplaced' => collect($stops)->where('placed', false)->count(),
+            'organized' => $organized,
+            // Prochain arrêt : celui vers lequel le livreur est en route, sinon le premier de l'itinéraire organisé
+            'next' => $next['number'] ?? null,
+            // Distance à vol d'oiseau entre le livreur et ce prochain arrêt
+            'next_meters' => $next !== null && $next['lat'] !== null && $lat !== null && $lng !== null
+                ? (int) round(CourierLocation::distance($lat, $lng, $next['lat'], $next['lng'])) : null,
+            // Le livreur a fait un arrêt avant un autre qui le précédait : réorganiser la suite lui est proposé
+            'off_route' => $offRoute,
         ];
     }
 }

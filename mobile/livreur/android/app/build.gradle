@@ -1,14 +1,23 @@
 apply plugin: 'com.android.application'
 
+// Version de préproduction (./gradlew assembleDebug -Ppreprod) : autre identifiant, s'installe à côté de la vraie
+def preprod = project.hasProperty('preprod')
+// Numéro de version : celui de la compilation GitHub (toujours croissant, une mise à jour Android l'exige)
+def versionNumber = (System.getenv('APP_VERSION_CODE') ?: '1').toInteger()
+// Clé de signature fixe (secrets GitHub) : chaque nouvel APK s'installe par-dessus le précédent
+def keystore = System.getenv('ANDROID_KEYSTORE_FILE')
+
 android {
     namespace = "com.jibiat.livreur"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.jibiat.livreur"
+        applicationId preprod ? "com.jibiat.livreur.preprod" : "com.jibiat.livreur"
+        resValue "string", "app_name", preprod ? "Jibiat Livreur (préprod)" : "Jibiat Livreur"
+        resValue "string", "title_activity_main", preprod ? "Jibiat Livreur (préprod)" : "Jibiat Livreur"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode versionNumber
+        versionName "1.${versionNumber}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +25,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    if (keystore) {
+        signingConfigs {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (keystore) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

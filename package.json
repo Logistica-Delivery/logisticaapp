@@ -6,6 +6,7 @@
         "build": "vite build",
         "dev": "vite",
         "mobile:livreur": "vite build -c vite.mobile.config.js --mode livreur && cd mobile/livreur && cap sync",
+        "mobile:livreur:preprod": "VITE_APP_URL=https://preprod.logisticadelivery.com VITE_NATIVE_PREPROD=1 npm run mobile:livreur",
         "mobile:ecommercant": "vite build -c vite.mobile.config.js --mode ecommercant && cd mobile/ecommercant && cap sync",
         "test:mobile": "node tests/browser/mobile-width.mjs",
         "test:scanner": "node tests/browser/scanner.mjs"

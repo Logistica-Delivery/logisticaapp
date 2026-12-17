@@ -39,7 +39,9 @@ class PreprodDataTest extends TestCase
         $this->seed([RolesAndPermissionsSeeder::class, IncidentReasonsSeeder::class]);
         $company = Company::factory()->create(['name' => 'Logistica Delivery']);
         app(CompanyProvisioner::class)->provision($company);
-        User::factory()->withRole(Role::Admin)->create(['company_id' => $company->id]);
+        // Téléphone fixe : celui de la fabrique est tiré au hasard dans +225 07 …, donc une fois sur cent dans les
+        // +225 07 99 … réservés aux comptes fictifs, que ces tests comptent
+        User::factory()->withRole(Role::Admin)->create(['company_id' => $company->id, 'phone' => '+2250701000001']);
 
         return $company;
     }

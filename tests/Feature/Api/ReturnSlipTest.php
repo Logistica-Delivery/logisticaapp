@@ -17,8 +17,8 @@ use Tests\Concerns\BuildsDeliveryWorld;
 use Tests\TestCase;
 
 /**
- * Bon de retour groupé : création par le dispatch, message au client,
- * remise signée par le livreur, colis non remis.
+ * Retours aux clients : colis confiés à un livreur sans bon ou avec un bon de retour, message au client ; remise
+ * confirmée par le client (QR code) quand l'entreprise l'exige, sinon signée sur le bon.
  */
 class ReturnSlipTest extends TestCase
 {
@@ -66,6 +66,8 @@ class ReturnSlipTest extends TestCase
 
     public function test_slip_is_created_signed_and_closes_the_returns(): void
     {
+        // Entreprise qui ne demande pas la confirmation du client : remise signée sur le bon
+        $this->company->update(['return_confirmation' => false]);
         $first = $this->toReturn();
         $second = $this->toReturn();
         $stillWithB = $this->toReturn(receivedAtHub: false);
@@ -150,6 +152,7 @@ class ReturnSlipTest extends TestCase
 
     public function test_photo_hand_over_and_cancellation(): void
     {
+        $this->company->update(['return_confirmation' => false]);
         $order = $this->toReturn();
 
         Sanctum::actingAs($this->dispatcher);
@@ -173,5 +176,81 @@ class ReturnSlipTest extends TestCase
         $this->assertSame('returned', $order->fresh()->status->value);
         Sanctum::actingAs($this->dispatcher);
         $this->postJson("/api/v1/return-slips/{$slipId}/cancel")->assertJsonValidationErrors('status');
+    }
+
+    public function test_returns_are_confided_to_a_courier_without_slip(): void
+    {
+        $first = $this->toReturn();
+        $second = $this->toReturn();
+        $stillWithB = $this->toReturn(receivedAtHub: false);
+
+        Sanctum::actingAs($this->dispatcher);
+        // Colis encore chez B : impossible de le confier à A
+        $this->postJson('/api/v1/return-slips/assign', [
+            'merchant_id' => $this->merchant->id, 'courier_id' => $this->courierA->id, 'order_ids' => [$first->id, $stillWithB->id],
+        ])->assertJsonValidationErrors('order_ids');
+        $this->assertNull($first->fresh()->return_courier_id, 'Rien n\'est confié si un colis est refusé');
+
+        $this->postJson('/api/v1/return-slips/assign', [
+            'merchant_id' => $this->merchant->id, 'courier_id' => $this->courierA->id, 'order_ids' => [$first->id, $second->id],
+        ])->assertOk()->assertJsonPath('data.assigned', 2);
+
+        $this->assertSame('return_assigned', $first->fresh()->status->value);
+        $this->assertSame($this->courierA->id, $first->fresh()->return_courier_id);
+        $this->assertNull($first->fresh()->return_slip_id, 'Pas de bon de retour');
+        $this->assertSame(0, ReturnSlip::count());
+        $this->assertSame(0, OutboundMessage::where('template_name', 'bon_de_retour')->count());
+
+        // Carte « Retours clients » : 1 à confier, 2 confiés ; les colis confiés restent visibles chez leur client
+        $this->getJson('/api/v1/return-slips/count')->assertOk()
+            ->assertJsonPath('data.to_return', 3)->assertJsonPath('data.to_assign', 1)->assertJsonPath('data.assigned', 2);
+        $this->getJson('/api/v1/return-slips')->assertJsonCount(3, 'candidates.0.orders')
+            ->assertJsonPath('candidates.0.orders.0.return_courier.id', $this->courierA->id);
+
+        // En route vers le client : toujours compté comme confié
+        $this->move($first->fresh(), $this->courierA->user, 'returning')->assertOk();
+        Sanctum::actingAs($this->dispatcher);
+        $this->getJson('/api/v1/return-slips/count')->assertJsonPath('data.to_return', 3)->assertJsonPath('data.assigned', 2);
+
+        // Réservé à l'équipe qui organise les courses
+        Sanctum::actingAs($this->courierA->user);
+        $this->postJson('/api/v1/return-slips/assign', [
+            'merchant_id' => $this->merchant->id, 'courier_id' => $this->courierA->id, 'order_ids' => [$stillWithB->id],
+        ])->assertForbidden();
+    }
+
+    public function test_slip_parcels_are_handed_with_the_qr_code_when_confirmation_is_required(): void
+    {
+        $this->company->update(['return_confirmation' => true]);
+        $onSlip = $this->toReturn();
+        $withoutSlip = $this->toReturn();
+
+        Sanctum::actingAs($this->dispatcher);
+        $slipId = $this->postJson('/api/v1/return-slips', [
+            'merchant_id' => $this->merchant->id, 'courier_id' => $this->courierA->id, 'order_ids' => [$onSlip->id],
+        ])->assertCreated()->json('data.id');
+        $this->postJson('/api/v1/return-slips/assign', [
+            'merchant_id' => $this->merchant->id, 'courier_id' => $this->courierA->id, 'order_ids' => [$withoutSlip->id],
+        ])->assertOk();
+
+        // La signature du bon ne suffit plus
+        Sanctum::actingAs($this->courierA->user);
+        $this->postJson("/api/v1/return-slips/{$slipId}/hand-over", ['received_by_name' => 'Mariam', 'signature' => self::PNG])
+            ->assertJsonValidationErrors('status');
+        $this->assertSame('return_assigned', $onSlip->fresh()->status->value);
+
+        // Une seule remise pour tous les colis du client, sur le bon ou non
+        $handover = $this->postJson('/api/v1/courier/return-handovers', ['merchant_id' => $this->merchant->id])->assertOk()->json('data');
+        $this->assertEqualsCanonicalizing([$onSlip->id, $withoutSlip->id], array_column($handover['orders'], 'id'));
+
+        Sanctum::actingAs($this->merchantUser);
+        $this->postJson("/api/v1/return-handovers/{$handover['id']}/confirm")->assertOk()->assertJsonPath('data.status', 'confirmed');
+
+        $this->assertSame('returned', $onSlip->fresh()->status->value);
+        $this->assertSame('returned', $withoutSlip->fresh()->status->value);
+        $slip = ReturnSlip::find($slipId);
+        $this->assertSame(ReturnSlip::HANDED, $slip->status, 'Le bon est remis avec ses colis');
+        $this->assertNotNull($slip->handed_at);
+        $this->assertStringContainsString($handover['reference'], $slip->received_by_name);
     }
 }

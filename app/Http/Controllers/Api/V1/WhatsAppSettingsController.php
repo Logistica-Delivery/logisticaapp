@@ -13,6 +13,7 @@ use App\Models\OutboundMessage;
 use App\Models\WhatsAppAccount;
 use App\Rules\PhoneNumber;
 use App\Services\Messaging\Gateways\WhatsAppGateway;
+use App\Services\Messaging\MessagesWhatsApp;
 use App\Services\Messaging\MessagingException;
 use App\Services\Messaging\Messenger;
 use App\Services\Messaging\WhatsAppConnection;
@@ -244,6 +245,8 @@ class WhatsAppSettingsController extends Controller
             'mode' => match (true) {
                 config('messaging.whatsapp.driver') === 'log' => 'forced_simulation',
                 (bool) $account?->isLive() => 'live',
+                // Connexion officielle pas branchée : messages par le numéro relié par QR code
+                app(MessagesWhatsApp::class)->inUse($company->id) => 'qr',
                 default => 'simulation',
             },
             'sms_driver' => config('messaging.sms.driver'),

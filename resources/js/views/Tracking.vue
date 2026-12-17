@@ -6,9 +6,16 @@
         <h1 class="text-xl font-bold mt-2">Suivi de colis</h1>
       </div>
 
-      <form class="card p-4 flex gap-2" @submit.prevent="search">
-        <input v-model="code" class="input font-mono uppercase" placeholder="LV-XXXX-XXXX" aria-label="Code de suivi" required>
-        <button class="btn-primary">Suivre</button>
+      <form class="card p-4 space-y-2" @submit.prevent="search">
+        <div class="flex gap-2">
+          <input v-model="code" class="input font-mono uppercase" placeholder="E-000123" aria-label="Numéro de la course" required>
+          <button class="btn-primary">Suivre</button>
+        </div>
+        <!-- Un numéro de course se devine : les 4 derniers chiffres du téléphone du destinataire le confirment -->
+        <div v-if="needsPhone">
+          <label class="label" for="track-phone">4 derniers chiffres du téléphone du destinataire</label>
+          <input id="track-phone" v-model="phone" class="input font-mono tracking-widest" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="1234" required>
+        </div>
       </form>
 
       <p v-if="error" class="text-center text-red-600">{{ error }}</p>
@@ -73,7 +80,7 @@
 
 <script setup>
 import Icone from '../components/ui/Icone.vue'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -86,16 +93,32 @@ const router = useRouter()
 const code = ref(route.params.code || '')
 const tracking = ref(null)
 const error = ref('')
+// Numéro de course (E-000123) : demande aussi les 4 derniers chiffres du téléphone ; le lien reçu, non
+const phone = ref('')
+const isNumber = computed(() => /^[EDM]-\d+$/i.test(code.value.trim()))
+const needsPhone = computed(() => isNumber.value && !tracking.value)
+// Clé du lien de la course affichée : position et note
+const key = computed(() => encodeURIComponent(tracking.value?.tracking_key || tracking.value?.tracking_code || ''))
 
 async function load() {
   if (!code.value) return
   error.value = ''
   tracking.value = null
+  // Numéro tapé sans les chiffres du téléphone : on les demande d'abord
+  if (isNumber.value && phone.value.trim().length !== 4) return
   try {
-    const { data } = await axios.get(`${siteOrigin()}/api/v1/tracking/${encodeURIComponent(code.value.trim().toUpperCase())}`, { headers: { Accept: 'application/json' } })
+    const { data } = await axios.get(`${siteOrigin()}/api/v1/tracking/${encodeURIComponent(code.value.trim().toUpperCase())}`, {
+      params: isNumber.value ? { phone: phone.value.trim() } : {},
+      headers: { Accept: 'application/json' },
+    })
     tracking.value = data.data
+    phone.value = ''
   } catch (e) {
-    error.value = e.response?.status === 404 ? 'Aucun colis trouvé avec ce code.' : 'Service momentanément indisponible.'
+    const status = e.response?.status
+    error.value = status === 404 ? 'Aucun colis trouvé avec ce code.'
+      : status === 422 ? (e.response.data?.errors?.phone?.[0] || e.response.data?.message)
+        : status === 429 ? 'Trop de recherches. Réessayez dans une minute.'
+          : 'Service momentanément indisponible.'
   }
 }
 
@@ -120,7 +143,7 @@ async function shareLocation() {
   try {
     const p = await gpsPosition()
     await axios.post(
-      `${siteOrigin()}/api/v1/tracking/${encodeURIComponent(tracking.value.tracking_code)}/location`,
+      `${siteOrigin()}/api/v1/tracking/${key.value}/location`,
       { lat: Number(p.coords.latitude.toFixed(7)), lng: Number(p.coords.longitude.toFixed(7)) },
       { headers: { Accept: 'application/json' } },
     )
@@ -160,7 +183,7 @@ async function rate() {
   sending.value = true
   reviewError.value = ''
   try {
-    await axios.post(`${siteOrigin()}/api/v1/tracking/${encodeURIComponent(tracking.value.tracking_code)}/rating`, review.value, { headers: { Accept: 'application/json' } })
+    await axios.post(`${siteOrigin()}/api/v1/tracking/${key.value}/rating`, review.value, { headers: { Accept: 'application/json' } })
     rated.value = true
   } catch (e) {
     const errors = e.response?.data?.errors

@@ -148,7 +148,7 @@ class Conversation
         $command = $button ?? $this->command($text);
 
         // Code de suivi cité n'importe où
-        if ($button === null && preg_match('/\bLV-[A-Z0-9]{4}-[A-Z0-9]{4}\b/i', $text, $m)) {
+        if ($button === null && preg_match('/\b(?:'.Order::NUMBER_PATTERN.'|'.Order::LEGACY_CODE_PATTERN.')\b/i', $text, $m)) {
             $this->track($merchant, strtoupper($m[0]));
 
             return;
@@ -175,7 +175,7 @@ class Conversation
     private function freeText(Merchant $merchant, string $text): void
     {
         if ($this->session->state === 'track') {
-            $this->reply('Je ne trouve pas de code de suivi dans ce message. Il ressemble à LV-AB12-CD34.', ['menu' => 'Menu']);
+            $this->reply('Je ne trouve pas de numéro de course dans ce message. Il ressemble à E-000123.', ['menu' => 'Menu']);
 
             return;
         }
@@ -365,7 +365,7 @@ class Conversation
             "✅ Course *{$order->tracking_code}* enregistrée.",
             'Code de livraison : '.$order->delivery_code,
             'Le client paiera : '.Money::format($order->cod_amount),
-            'Suivi : '.$order->company->url('/suivi/'.$order->tracking_code),
+            'Suivi : '.$order->company->url($order->trackingPath()),
         ]), ['new' => '📦 Autre course', 'menu' => 'Menu']);
     }
 
@@ -425,7 +425,7 @@ class Conversation
     private function askTracking(): void
     {
         $this->session->state = 'track';
-        $this->reply('🔎 Envoyez le code de suivi du colis (il ressemble à LV-AB12-CD34).');
+        $this->reply('🔎 Envoyez le numéro de la course (il ressemble à E-000123).');
     }
 
     private function track(Merchant $merchant, string $code): void

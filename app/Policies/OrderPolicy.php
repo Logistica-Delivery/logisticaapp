@@ -99,12 +99,13 @@ class OrderPolicy
             && ($user->can(Permission::OrdersDispatch->value) || $user->can(Permission::FinanceManage->value));
     }
 
-    /** Employé limité à ses départements : course envoyée ou reçue par l'un d'eux */
+    /** Employé limité à ses départements : course envoyée ou reçue par l'un d'eux, ou qu'il a créée */
     private function inDepartments(User $user, Order $order): bool
     {
         $departments = app(Departments::class)->scopeFor($user);
 
-        return $departments === null || in_array((int) $order->department_id, $departments, true) || in_array((int) $order->to_department_id, $departments, true);
+        return $departments === null || in_array((int) $order->department_id, $departments, true) || in_array((int) $order->to_department_id, $departments, true)
+            || (int) $order->created_by === $user->id;
     }
 
     public function addAttachment(User $user, Order $order): bool

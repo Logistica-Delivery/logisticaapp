@@ -186,7 +186,12 @@
               <td class="p-2 font-medium">{{ c.merchant?.business_name }}</td>
               <td class="p-2">{{ c.hub_name || 'Tous' }}</td>
               <td class="p-2">{{ c.description }}</td>
-              <td class="p-2 whitespace-nowrap">du {{ date(c.starts_on) }}<span v-if="c.ends_on"> au {{ date(c.ends_on) }}</span></td>
+              <td class="p-2 whitespace-nowrap">
+                du {{ date(c.starts_on) }}<span v-if="c.ends_on"> au {{ date(c.ends_on) }}</span>
+                <button type="button" :class="['mt-1 flex items-center gap-1 text-xs font-semibold', c.documents_count ? 'text-emerald-700' : 'text-amber-700']" @click="papersOf = c">
+                  <Icone nom="document" taille="petite" /> {{ c.documents_count ? `${c.documents_count} papier${c.documents_count > 1 ? 's' : ''} joint${c.documents_count > 1 ? 's' : ''}` : 'Sans contrat papier' }}
+                </button>
+              </td>
               <td class="p-2 text-xs">
                 <span v-for="ch in c.charges" :key="ch.id" class="mr-2 whitespace-nowrap">{{ monthLabel(ch.period) }} : {{ money(ch.amount) }}</span>
                 <span v-if="!c.charges?.length" class="text-slate-500">—</span>
@@ -306,6 +311,9 @@
         </div>
       </form>
     </Modal>
+    <Modal :open="!!papersOf" :title="papersOf ? `Contrat papier · ${papersOf.merchant?.business_name}` : ''" @close="papersOf = null">
+      <ContractPapers v-if="papersOf" :id="papersOf.id" type="storage" @changed="loadContracts" />
+    </Modal>
   </div>
 </template>
 
@@ -317,6 +325,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import http, { apiErrorMessage } from '../../bootstrap/axios'
 import Modal from '../../components/Modal.vue'
+import ContractPapers from '../../components/contracts/ContractPapers.vue'
 import Pagination from '../../components/Pagination.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useToastStore } from '../../stores/toasts'
@@ -346,6 +355,8 @@ const movements = ref([])
 const movementsMeta = ref(null)
 const toPrepare = ref([])
 const contracts = ref([])
+// Contrat de stockage dont on ouvre les papiers
+const papersOf = ref(null)
 
 const filters = reactive({ merchant_id: null, search: '', low: false })
 const moveFilters = reactive({ merchant_id: null, hub_id: null, type: null })

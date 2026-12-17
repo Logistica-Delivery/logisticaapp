@@ -79,6 +79,12 @@ const routes = [
     meta: { roles: [...SPACES.admin, ...SPACES.marchand] },
   },
   {
+    path: '/bon-de-decharges/:id(\\d+)',
+    name: 'discharge-slip',
+    component: () => import('../views/DischargeSlipPrint.vue'),
+    meta: { roles: [...SPACES.admin, ...SPACES.marchand, ...SPACES.livreur] },
+  },
+  {
     path: '/bon-de-retour/:id',
     name: 'return-slip',
     component: () => import('../views/ReturnSlipPrint.vue'),
@@ -108,28 +114,31 @@ const routes = [
       // Anciennes pages Départements et Comptes : onglets de la fiche du client
       { path: 'marchands/:id(\\d+)/departements', redirect: (to) => ({ path: '/admin/marchands', query: { id: to.params.id, onglet: 'departements' } }) },
       { path: 'marchands/:id(\\d+)/comptes', redirect: (to) => ({ path: '/admin/marchands', query: { id: to.params.id, onglet: 'comptes' } }) },
-      // Activité des livreurs : suivi du jour et, en onglets, carte, disponibles, colis en main, remontées terrain, planning
+      // Activité des livreurs : écran d'ensemble (liste ou carte, à surveiller) et écrans détaillés : disponibles, pointages, colis en main, remontées terrain
       {
         path: 'activite',
         component: () => import('../views/admin/activity/CourierActivity.vue'),
         meta: { permission: ACTIVITY_TABS.map((t) => t.permission) },
         children: [
+          // Écran d'ensemble : livreurs en liste ou sur la carte, remontées terrain et colis gardés à côté
           {
             path: '',
-            component: () => import('../views/admin/activity/DailyTracking.vue'),
+            component: () => import('../views/admin/activity/ActivityBoard.vue'),
+            props: { view: 'liste' },
             meta: { permission: 'orders.dispatch' },
-            // Sans le suivi du jour (planning ou remontées seulement) : le premier onglet permis
+            // Sans le suivi du jour (remontées seulement) : le premier écran permis
             beforeEnter: () => {
               const auth = useAuthStore()
               return auth.can('orders.dispatch') ? true : (ACTIVITY_TABS.find((t) => auth.can(t.permission))?.to ?? '/admin')
             },
           },
-          { path: 'carte', component: () => import('../views/admin/CourierMap.vue'), meta: { permission: 'orders.dispatch' } },
+          { path: 'carte', component: () => import('../views/admin/activity/ActivityBoard.vue'), props: { view: 'carte' }, meta: { permission: 'orders.dispatch' } },
           { path: 'disponibles', component: () => import('../views/admin/CourierAvailability.vue'), meta: { permission: 'orders.dispatch' } },
           { path: 'pointages', component: () => import('../views/admin/Shifts.vue'), meta: { permission: 'orders.dispatch' } },
           { path: 'colis', component: () => import('../views/admin/HeldParcels.vue'), meta: { permission: 'orders.dispatch' } },
           { path: 'remontees', component: () => import('../views/admin/FieldReports.vue'), meta: { permission: 'field_events.manage' } },
-          { path: 'planning', component: () => import('../views/admin/Planning.vue'), meta: { permission: 'planning.manage' } },
+          // Le planning a sa page à lui (menu Livraison › Planning des livreurs) : ancienne adresse d'onglet
+          { path: 'planning', redirect: (to) => ({ path: '/admin/planning', query: to.query }) },
         ],
       },
       { path: 'activite/mural', component: () => import('../views/admin/activity/WallScreen.vue'), meta: { permission: 'orders.dispatch' } },
@@ -139,7 +148,8 @@ const routes = [
       { path: 'disponibilites', redirect: (to) => ({ path: '/admin/activite/disponibles', query: to.query }) },
       { path: 'colis-livreurs', redirect: (to) => ({ path: '/admin/activite/colis', query: to.query }) },
       { path: 'terrain', redirect: (to) => ({ path: '/admin/activite/remontees', query: to.query }) },
-      { path: 'planning', redirect: (to) => ({ path: '/admin/activite/planning', query: to.query }) },
+      // Livraison › Planning des livreurs : une page à part, hors de l'activité des livreurs
+      { path: 'planning', component: () => import('../views/admin/Planning.vue'), meta: { permission: 'planning.manage' } },
       { path: 'retours', component: () => import('../views/admin/MerchantReturns.vue'), meta: { permission: 'orders.dispatch' } },
       { path: 'livreurs', component: () => import('../views/admin/Couriers.vue'), meta: { permission: ['orders.dispatch', 'couriers.manage', 'ratings.manage'] } },
       { path: 'livreurs/:id(\\d+)', component: () => import('../views/admin/CourierProfile.vue'), meta: { permission: ['orders.dispatch', 'couriers.manage', 'ratings.manage'] } },
@@ -200,6 +210,8 @@ const routes = [
       { path: 'messages', component: () => import('../views/admin/Inbox.vue'), meta: { permission: 'orders.dispatch' } },
       // Atelier : pannes confiées aux mécaniciens, achats sur place à accorder
       { path: 'atelier', component: () => import('../views/admin/Workshop.vue'), meta: { permission: ['repairs.manage', 'repairs.purchases'] } },
+      // Magasin : pièces, consommables, équipements (moyens généraux)
+      { path: 'magasin', component: () => import('../views/admin/Supplies.vue'), meta: { permission: 'supplies.manage' } },
     ],
   },
   // Application livreur (PWA mobile)
@@ -215,9 +227,12 @@ const routes = [
       { path: 'ramassage/:key', component: () => import('../views/courier/PickupGroup.vue'), meta: { title: 'Ramassage', back: true } },
       { path: 'stock', component: () => import('../views/admin/Stock.vue'), meta: { permission: 'stock.manage' } },
       { path: 'caisse', component: () => import('../views/courier/Wallet.vue'), meta: { title: 'Ma caisse' } },
+      { path: 'gains', component: () => import('../views/courier/Earnings.vue'), meta: { title: 'Mes gains' } },
       { path: 'messages', component: () => import('../views/courier/Messages.vue'), meta: { title: 'Consignes de l\'agence', back: true } },
+      { path: 'retour/:merchant(\\d+)', component: () => import('../views/courier/ReturnGroup.vue'), meta: { title: 'Retour au client', back: true } },
       { path: 'remise/:merchant(\\d+)', component: () => import('../views/courier/ReturnConfirm.vue'), meta: { title: 'Remise au client', back: true } },
       { path: 'retours/:id(\\d+)', component: () => import('../views/courier/ReturnHandOver.vue'), meta: { title: 'Remise au client', back: true } },
+      { path: 'decharges/:id(\\d+)', component: () => import('../views/courier/DischargeHandOver.vue'), meta: { title: 'Décharges à rendre', back: true } },
       { path: 'evenements/:id(\\d+)', component: () => import('../views/courier/FieldEvent.vue'), meta: { title: 'Mon signalement', back: true } },
       { path: 'vehicule', component: () => import('../views/courier/MyVehicle.vue'), meta: { title: 'Mon véhicule', back: true } },
       { path: 'vehicule/etat-des-lieux', component: () => import('../views/courier/VehicleCheck.vue'), meta: { title: 'État des lieux', back: true } },
@@ -238,6 +253,7 @@ const routes = [
       { path: 'pannes/:id(\\d+)/diagnostic', component: () => import('../views/mechanic/RepairDiagnosis.vue'), meta: { title: 'Diagnostic', back: true } },
       { path: 'pannes/:id(\\d+)/cloture', component: () => import('../views/mechanic/RepairClose.vue'), meta: { title: 'Clôturer', back: true } },
       { path: 'vehicules', component: () => import('../views/mechanic/Vehicles.vue'), meta: { title: 'Véhicules' } },
+      { path: 'pieces', component: () => import('../views/mechanic/Supplies.vue'), meta: { title: 'Mes pièces' } },
       { path: 'vehicules/:id(\\d+)', component: () => import('../views/mechanic/VehicleView.vue'), meta: { title: 'Véhicule', back: true } },
       { path: 'notifications', component: mobile.notifications, meta: { title: 'Notifications', back: true } },
       { path: 'profil', component: mobile.profile, meta: { title: 'Mon profil' } },

@@ -2,7 +2,7 @@ import { useAuthStore } from '../stores/auth'
 
 /** Réglages par défaut, comme au serveur (PhotoSettings::DEFAULTS) */
 export const PHOTO_DEFAULTS = {
-  scan: { delivery_proof: true, receipts: true, returns: true, vehicle: true },
+  scan: { delivery_proof: true, receipts: true, returns: true, vehicle: true, contract: true },
   mode: 'color',
   quality_check: 'block',
   keep_original: true,

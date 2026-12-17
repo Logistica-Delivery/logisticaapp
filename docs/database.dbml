@@ -769,7 +769,8 @@ Table outbound_messages {
 
 Table whatsapp_qr_sessions {
   id bigint [pk, increment]
-  company_id bigint [ref: - companies.id, unique, not null]
+  company_id bigint [ref: > companies.id, not null]
+  line varchar [not null, default: 'alerts', note: 'alerts | messages']
   status varchar [not null, default: 'disconnected', note: 'disconnected | scanning | connected']
   phone varchar
   name varchar
@@ -780,7 +781,8 @@ Table whatsapp_qr_sessions {
   last_error varchar
   created_at timestamp
   updated_at timestamp
-  Note: 'WhatsApp des alertes, relié par QR code (conteneur whatsapp-qr, WAHA)'
+  indexes { (company_id, line) [unique] }
+  Note: 'Numéros reliés par QR code (WAHA) : alerts = alertes des administrateurs (conteneur whatsapp-qr), messages = messages ordinaires (conteneur whatsapp-qr-messages)'
 }
 
 Table scheduled_reports {
