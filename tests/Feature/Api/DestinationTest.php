@@ -3,10 +3,13 @@
 namespace Tests\Feature\Api;
 
 use App\Enums\OrderStatus;
+use App\Enums\Permission;
+use App\Enums\Role;
 use App\Models\BillingPlan;
 use App\Models\Destination;
 use App\Models\Order;
 use App\Models\OrderAssignment;
+use App\Services\Destinations\Destinations;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Testing\TestResponse;
@@ -189,7 +192,9 @@ class DestinationTest extends TestCase
         $this->postJson("/api/v1/orders/{$order->id}/locate", ['lat' => 5.36, 'lng' => -4.09, 'accuracy' => 10])->assertOk()->assertJsonPath('data.outcome', 'conflict');
         $this->assertTrue($nai->fresh()->location_conflict);
         $this->assertSame(5.3502, $nai->fresh()->lat);
-        $this->assertSame(1, $this->dispatcher->notifications()->get()->where('data.kind', 'destination_conflict')->count());
+        // Prévenus : ceux qui tiennent l'annuaire (l'administrateur), pas le dispatcher qui n'en a pas le droit
+        $this->assertSame(1, $this->admin->notifications()->get()->where('data.kind', 'destination_conflict')->count());
+        $this->assertSame(0, $this->dispatcher->notifications()->get()->where('data.kind', 'destination_conflict')->count());
         // L'équipe tranche avec la position relevée
         Sanctum::actingAs($this->admin);
         $conflict = $nai->locations()->where('outcome', 'conflict')->value('id');
@@ -341,5 +346,40 @@ class DestinationTest extends TestCase
         $names = collect($this->getJson("/api/v1/destinations?zone_id={$this->cocody->id}")->assertOk()->json('data'))->pluck('name');
         $this->assertContains('Pharmacie Angré', $names);
         $this->assertNotContains('Mairie de Yopougon', $names);
+    }
+
+    public function test_the_directory_right_opens_the_directory_and_nothing_about_the_clients(): void
+    {
+        $this->import(false)->assertOk();
+        $itwa = $this->itwa();
+
+        // Voir les clients n'ouvre pas l'annuaire
+        Sanctum::actingAs($this->dispatcher);
+        $this->assertTrue($this->dispatcher->can('merchants.view'));
+        $this->getJson('/api/v1/destinations')->assertForbidden();
+        $this->getJson("/api/v1/destinations/{$itwa->id}")->assertForbidden();
+        $this->getJson('/api/v1/destination-sectors')->assertForbidden();
+
+        // Gérer l'annuaire, sans aucun droit sur les clients : l'annuaire entier, pas les clients
+        $keeper = $this->userWithRole(Role::FleetManager);
+        $keeper->givePermissionTo(Permission::DestinationsManage->value);
+        $this->assertFalse($keeper->can('merchants.view'));
+        Sanctum::actingAs($keeper);
+        $this->getJson('/api/v1/destinations')->assertOk()->assertJsonPath('meta.total', Destination::count());
+        $this->getJson("/api/v1/destinations/{$itwa->id}")->assertOk();
+        $this->getJson('/api/v1/destination-sectors')->assertOk();
+        $this->putJson("/api/v1/destinations/{$itwa->id}", ['acronym' => 'ITWA-CI'])->assertOk()->assertJsonPath('data.acronym', 'ITWA-CI');
+        $this->postJson('/api/v1/destinations', ['name' => 'Pharmacie du Port', 'zone_id' => $this->plateau->id])->assertCreated();
+        $this->getJson('/api/v1/merchants')->assertForbidden();
+        $this->putJson("/api/v1/merchants/{$this->merchant->id}", ['name' => 'Autre'])->assertForbidden();
+
+        // Il reçoit les alertes de l'annuaire ; retirée à son compte, la permission ferme tout
+        app(Destinations::class)->tellStaff($this->company->id, 'destination_pending', 'Essai', 'Essai', '/admin/annuaire');
+        $this->assertSame(1, $keeper->notifications()->count());
+        $keeper->forceFill(['denied_permissions' => [Permission::DestinationsManage->value]])->save();
+        Sanctum::actingAs($keeper->fresh());
+        $this->getJson('/api/v1/destinations')->assertForbidden();
+        app(Destinations::class)->tellStaff($this->company->id, 'destination_pending', 'Essai', 'Essai', '/admin/annuaire');
+        $this->assertSame(1, $keeper->notifications()->count());
     }
 }

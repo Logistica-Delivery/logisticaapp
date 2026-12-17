@@ -24,7 +24,7 @@ class DestinationSectorController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $this->authorizeStaff($request, true);
+        $this->authorizeStaff($request);
         $data = $request->validate(['name' => ['required', 'string', 'max:255']], [], ['name' => 'secteur']);
         $this->sectors->add($request->user()->company, $data['name']);
 
@@ -34,7 +34,7 @@ class DestinationSectorController extends Controller
     /** Renommer un secteur, ou rattacher un ancien secteur saisi à la main : ses fiches suivent */
     public function rename(Request $request): JsonResponse
     {
-        $this->authorizeStaff($request, true);
+        $this->authorizeStaff($request);
         $data = $request->validate(['from' => ['required', 'string', 'max:255'], 'to' => ['required', 'string', 'max:255']], [], ['to' => 'secteur']);
         $updated = $this->sectors->rename($request->user()->company, $data['from'], $data['to']);
 
@@ -43,7 +43,7 @@ class DestinationSectorController extends Controller
 
     public function destroy(Request $request): JsonResponse
     {
-        $this->authorizeStaff($request, true);
+        $this->authorizeStaff($request);
         $data = $request->validate(['name' => ['required', 'string', 'max:255']]);
         $this->sectors->remove($request->user()->company, $data['name']);
 
@@ -58,10 +58,11 @@ class DestinationSectorController extends Controller
         return response()->json(['data' => [...$this->sectors->overview($request->user()->company->fresh()), ...$extra]]);
     }
 
-    private function authorizeStaff(Request $request, bool $manage = false): void
+    /** Comme l'annuaire : le droit « Gérer l'annuaire » seul, sans rien sur les clients */
+    private function authorizeStaff(Request $request): void
     {
         $user = $request->user();
         abort_unless($user->merchant_id === null && ! $user->isCourier()
-            && $user->can(($manage ? Permission::DestinationsManage : Permission::MerchantsView)->value), 403);
+            && $user->can(Permission::DestinationsManage->value), 403);
     }
 }

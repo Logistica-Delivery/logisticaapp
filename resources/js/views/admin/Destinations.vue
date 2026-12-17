@@ -5,7 +5,7 @@
         <h1 class="text-xl font-bold">Annuaire des destinations</h1>
         <p class="text-sm text-slate-600">Partagé par tous les clients de distribution et de MAD : proposé pendant la saisie d'une course, enrichi par chaque course, positions confirmées par les livreurs.</p>
       </div>
-      <div v-if="auth.can('destinations.manage')" class="flex gap-2">
+      <div class="flex gap-2">
         <button type="button" class="btn-secondary" @click="importOpen = true"><Icone nom="importer" /> Importer</button>
         <button type="button" class="btn-primary" @click="edit(null)">+ Nouvelle destination</button>
       </div>
@@ -51,7 +51,7 @@
               <span v-else class="text-slate-500">—</span>
             </td>
             <td class="p-2 text-right">{{ d.deliveries_count }}</td>
-            <td class="p-2 text-right"><button v-if="auth.can('destinations.manage')" type="button" class="text-blue-600" @click="open(d)">Modifier</button></td>
+            <td class="p-2 text-right"><button type="button" class="text-blue-600" @click="open(d)">Modifier</button></td>
           </tr>
           <tr v-if="!loading && !rows.length"><td colspan="6" class="p-8 text-center text-slate-600">Aucune destination{{ search ? ' pour cette recherche' : '' }}. Importez l'ancienne base ou laissez les courses l'enrichir.</td></tr>
         </tbody>
@@ -69,7 +69,6 @@ import Icone from '../../components/ui/Icone.vue'
 import { onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import http from '../../bootstrap/axios'
-import { useAuthStore } from '../../stores/auth'
 import Pagination from '../../components/Pagination.vue'
 import DestinationModal from '../../components/destinations/DestinationModal.vue'
 import DestinationImport from '../../components/destinations/DestinationImport.vue'
@@ -79,7 +78,6 @@ const FILTERS = [
   { value: 'all', label: 'Toutes' }, { value: 'check', label: 'Numéros à vérifier' }, { value: 'no_location', label: 'Sans position' },
   { value: 'located', label: 'Position confirmée' }, { value: 'conflict', label: 'Écart de position' }, { value: 'pending', label: 'À valider' }, { value: 'no_zone', label: 'Sans commune' },
 ]
-const auth = useAuthStore()
 const route = useRoute()
 const rows = ref([])
 const counts = ref({})
