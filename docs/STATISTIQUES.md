@@ -53,6 +53,7 @@ Les adresses gardent l'onglet (`?onglet=quality`, `?onglet=profitability`…), u
 - `GET /stats/performance?activity=` — objectifs et 13 mois.
 - `GET|POST /fixed-costs`, `PUT|DELETE /fixed-costs/{id}` — frais fixes (lecture : caisse ; saisie : « Encaisser et reverser »).
 - `PATCH /companies/{id}` avec `stats_settings` (`goals`, `renegotiate_margin`, `forfait_high`, `forfait_low`).
+- Application des dirigeants (Logistica Direction) : les mêmes calculs par une API à part, voir `API-DIRECTION.md`.
 
 ## Étape 2 — Délais, échecs, distribution, alertes
 
