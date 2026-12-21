@@ -1,0 +1,555 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "order.json",
+  "title": "Course (PublicOrderResource)",
+  "description": "Champs obligatoires : ceux que Jibiat Marchand lit (RemoteShipment::fromDeliveryApp). Les autres sont décrits pour information.",
+  "type": "object",
+  "required": [
+    "tracking_code",
+    "merchant_reference",
+    "status",
+    "tracking_url",
+    "delivery_code",
+    "delivery",
+    "amounts",
+    "attempts_count",
+    "needs_decision",
+    "return_requested",
+    "last_incident",
+    "proof",
+    "updated_at"
+  ],
+  "properties": {
+    "tracking_code": {
+      "type": "string"
+    },
+    "merchant_reference": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "confirmed",
+        "rejected",
+        "pickup_assigned",
+        "pickup_in_progress",
+        "picked_up",
+        "at_hub",
+        "delivery_assigned",
+        "out_for_delivery",
+        "delivered",
+        "delivery_failed",
+        "rescheduled",
+        "return_assigned",
+        "returning",
+        "returned",
+        "cancelled",
+        "lost"
+      ]
+    },
+    "status_label": {
+      "type": "string"
+    },
+    "tracking_url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "label_url": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Étiquette à imprimer sans connexion (1.5) : lien signé, valable 7 jours, renouvelé à chaque lecture de la course. Absent avec une version plus ancienne de Jibiat."
+    },
+    "delivery_code": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "recipient": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "phone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "phone2": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "delivery": {
+      "type": "object",
+      "required": [
+        "zone_id",
+        "address",
+        "scheduled_date"
+      ],
+      "properties": {
+        "zone_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "zone_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "landmark": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scheduled_date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        }
+      }
+    },
+    "pickup": {
+      "type": "object"
+    },
+    "amounts": {
+      "type": "object",
+      "required": [
+        "items_amount",
+        "delivery_fee",
+        "fee_payer",
+        "cod_amount",
+        "collected_amount"
+      ],
+      "properties": {
+        "items_amount": {
+          "type": "integer"
+        },
+        "delivery_fee": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fee_payer": {
+          "type": "string",
+          "enum": [
+            "merchant",
+            "recipient"
+          ]
+        },
+        "cod_amount": {
+          "type": "integer"
+        },
+        "collected_amount": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "shipping_fee": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "attempts_count": {
+      "type": "integer"
+    },
+    "needs_decision": {
+      "type": "boolean"
+    },
+    "return_requested": {
+      "type": "boolean"
+    },
+    "return_cause": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "refused",
+        "max_attempts",
+        "company",
+        "merchant",
+        null
+      ],
+      "description": "Pourquoi le colis repart chez l'e-commerçant (1.11) : refused (refusé par le client), max_attempts (tentatives épuisées), company (décision de l'entreprise), merchant (demandé par l'e-commerçant). null sans retour ; absent avec une version plus ancienne de Jibiat. Libellés : Contract::RETURN_CAUSES."
+    },
+    "last_incident": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "type",
+          "status",
+          "at"
+        ],
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "pending",
+              "confirmed",
+              "rejected",
+              "pickup_assigned",
+              "pickup_in_progress",
+              "picked_up",
+              "at_hub",
+              "delivery_assigned",
+              "out_for_delivery",
+              "delivered",
+              "delivery_failed",
+              "rescheduled",
+              "return_assigned",
+              "returning",
+              "returned",
+              "cancelled",
+              "lost",
+              null
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rescheduled_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "proof": {
+      "type": "object",
+      "required": [
+        "photos"
+      ],
+      "properties": {
+        "delivered_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "photos": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "url"
+            ],
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "taken_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      }
+    },
+    "created_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "delivered_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "cancelled_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "returned_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "ratings": {
+      "type": "object",
+      "description": "Notes du livreur sur cette course (1.3). Absent avec une version plus ancienne de Jibiat.",
+      "required": [
+        "can_rate",
+        "merchant"
+      ],
+      "properties": {
+        "can_rate": {
+          "type": "boolean",
+          "description": "L'e-commerçant peut encore noter le livreur (course livrée, pas encore notée, 7 jours au plus)"
+        },
+        "merchant": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "score",
+            "tags",
+            "comment",
+            "rated_at"
+          ],
+          "properties": {
+            "score": {
+              "type": "integer",
+              "enum": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ]
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "pickup_on_time",
+                  "careful",
+                  "good_with_customers",
+                  "cash_returned",
+                  "pickup_late",
+                  "customer_mistreated",
+                  "unreachable"
+                ]
+              }
+            },
+            "comment": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "rated_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "recipient": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "score",
+            "rated_at"
+          ],
+          "properties": {
+            "score": {
+              "type": "integer",
+              "enum": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ]
+            },
+            "comment": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "rated_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    },
+    "cancellation": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Annulation de la course (1.9) : qui, pourquoi. null tant qu'elle n'est pas annulée ; absent avec une version plus ancienne de Jibiat.",
+      "required": [
+        "by",
+        "reason",
+        "cancelled_at"
+      ],
+      "properties": {
+        "by": {
+          "type": "string",
+          "enum": [
+            "merchant",
+            "company"
+          ],
+          "description": "merchant : l'e-commerçant ; company : l'entreprise de livraison"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Prénom ou nom de la personne qui a annulé (null si inconnu)"
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rôle de la personne dans l'entreprise (Dispatch, Administrateur…), null côté e-commerçant"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Code du motif : Contract::CANCEL_REASONS_MERCHANT ou Contract::CANCEL_REASONS_COMPANY selon « by » ; null pour une annulation plus ancienne sans motif"
+        },
+        "reason_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Précision écrite par la personne"
+        },
+        "rejected": {
+          "type": "boolean",
+          "description": "Course refusée par l'entreprise à la création (statut rejected) plutôt qu'annulée"
+        },
+        "cancelled_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "reschedule": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Nouvelle date demandée (1.10) : le colis n'a pas pu être ramassé à sa date de livraison ; l'entreprise demande à l'e-commerçant de reporter ou d'annuler. null quand rien n'est demandé ; absent avec une version plus ancienne de Jibiat.",
+      "required": [
+        "status",
+        "missed_day",
+        "requested_at",
+        "max_date"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending"
+          ],
+          "description": "pending : la réponse est attendue (la course disparaît de la liste des livreurs tant que la date n'est pas actualisée)"
+        },
+        "missed_day": {
+          "type": "string",
+          "format": "date",
+          "description": "Jour de livraison prévu qui est passé sans ramassage"
+        },
+        "requested_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "max_date": {
+          "type": "string",
+          "format": "date",
+          "description": "Date la plus lointaine acceptée pour le report (Contract::RESCHEDULE_MAX_DAYS jours)"
+        },
+        "answer_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Page de réponse sans connexion (lien personnel), pour qui ne répond pas par l'API"
+        }
+      }
+    }
+  }
+}

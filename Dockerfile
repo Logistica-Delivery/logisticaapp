@@ -43,6 +43,7 @@ WORKDIR /var/www/html
 
 # Dépendances PHP d'abord (couche gardée en cache tant que composer.lock ne change pas)
 COPY composer.json composer.lock ./
+COPY packages ./packages
 RUN composer install --no-dev --no-scripts --no-autoloader --no-interaction --no-progress --prefer-dist
 
 COPY . .

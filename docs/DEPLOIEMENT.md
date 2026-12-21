@@ -30,11 +30,11 @@ Vérification depuis votre ordinateur : `ping app.logisticadelivery.com` doit r�
 
 ## 2. Récupérer le code sur le serveur
 
-En SSH, en root (le dépôt et le paquet commun `habibou84/socle` sont publics : pas de clé à créer) :
+En SSH, en root (le dépôt est public et le code commun est dans `packages/socle` : pas de clé à créer) :
 
 ```bash
 apt-get update && apt-get install -y git
-git clone -b production https://github.com/habibou84/logisticaapp.git /opt/logistica
+git clone -b production https://github.com/Logistica-Delivery/logisticaapp.git /opt/logistica
 cd /opt/logistica
 ```
 
@@ -42,7 +42,7 @@ La branche clonée est celle que suivent les mises à jour (`deploy/update.sh`) 
 
 Si le dépôt devient privé : créez une clé de déploiement (`ssh-keygen -t ed25519 -f /root/.ssh/logistica -N ""`),
 ajoutez `/root/.ssh/logistica.pub` dans GitHub › dépôt › **Settings › Deploy keys** (sans droit d'écriture), puis
-`git -C /opt/logistica remote set-url origin git@github.com:habibou84/logisticaapp.git` et
+`git -C /opt/logistica remote set-url origin git@github.com:Logistica-Delivery/logisticaapp.git` et
 `git -C /opt/logistica config core.sshCommand "ssh -i /root/.ssh/logistica"`.
 
 ## 3. Installation
@@ -210,7 +210,7 @@ les clients.
 2. Sur le serveur, en root :
 
    ```bash
-   git clone -b main https://github.com/habibou84/logisticaapp.git /opt/logistica-preprod
+   git clone -b main https://github.com/Logistica-Delivery/logisticaapp.git /opt/logistica-preprod
    cd /opt/logistica-preprod
    INSTANCE=preprod DOMAIN=preprod.logisticadelivery.com APP_PORT=8091 COMPOSE_PROJECT_NAME=logistica-preprod \
      EMAIL=votre-adresse@exemple.com bash deploy/install.sh
