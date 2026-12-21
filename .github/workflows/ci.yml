@@ -118,6 +118,9 @@ jobs:
       SESSION_DRIVER: array
       QUEUE_CONNECTION: sync
       BROADCAST_CONNECTION: log
+      # Le compte de démonstration est administrateur : sans cela, il ne verrait que la page d'activation de la
+      # double authentification (couverte par TwoFactorTest), pas les pages dont on contrôle la largeur
+      TWO_FACTOR_ENFORCE: 'false'
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
