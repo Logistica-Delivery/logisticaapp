@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\AuthenticateApiKey;
+use App\Http\Middleware\AuthenticateDirectionKey;
 use App\Http\Middleware\EnsureActivity;
 use App\Http\Middleware\EnsureApiScope;
 use App\Http\Middleware\EnsureIdempotency;
@@ -47,6 +48,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'two-factor' => EnsureTwoFactorEnabled::class,
             'activity' => EnsureActivity::class,
             'api.key' => AuthenticateApiKey::class,
+            'direction.key' => AuthenticateDirectionKey::class,
             'api.scope' => EnsureApiScope::class,
             'idempotent' => EnsureIdempotency::class,
             'role' => RoleMiddleware::class,

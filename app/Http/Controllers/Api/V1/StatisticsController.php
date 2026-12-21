@@ -308,27 +308,11 @@ class StatisticsController extends Controller
         $user = $request->user();
         abort_if($user->merchant_id !== null || $user->company === null, 403);
         abort_unless($user->can(Permission::SettingsManage->value), 403);
-        $rules = ['objectives' => ['required', 'array:'.implode(',', StatsSettings::OBJECTIVE_SCOPES)]];
-        foreach (StatsSettings::OBJECTIVE_SCOPES as $scope) {
-            $metrics = StatsSettings::OBJECTIVES[$scope === 'teams' ? 'teams' : 'activity'];
-            $rules["objectives.{$scope}"] = ['nullable', 'array:'.implode(',', array_keys($metrics))];
-            foreach ($metrics as $key => $metric) {
-                $rules["objectives.{$scope}.{$key}"] = ['nullable', 'numeric', $key === 'margin' ? 'min:-1000000000' : 'min:0', $metric['kind'] === 'percent' ? 'max:100' : 'max:100000000000'];
-            }
-        }
-        $input = $request->validate($rules)['objectives'];
+        $input = $request->validate(StatsSettings::objectiveRules())['objectives'];
+        // Équipes : tout le monde ; activité, toute l'entreprise : selon le périmètre
+        $allowed = array_filter($input, fn (string $scope) => $scope === 'teams' || $user->seesActivity($scope), ARRAY_FILTER_USE_KEY);
 
-        $company = $user->company->fresh();
-        $settings = (array) ($company->stats_settings ?? []);
-        $objectives = StatsSettings::cleanObjectives((array) ($settings['objectives'] ?? []));
-        foreach ($input as $scope => $values) {
-            if ($scope === 'teams' || $user->seesActivity($scope)) {
-                $objectives[$scope] = [...$objectives[$scope], ...(array) $values];
-            }
-        }
-        $company->update(['stats_settings' => [...$settings, 'objectives' => StatsSettings::cleanObjectives($objectives)]]);
-
-        return response()->json(['data' => ['objectives' => $company->fresh()->stats_settings['objectives']]]);
+        return response()->json(['data' => ['objectives' => StatsSettings::storeObjectives($user->company, $allowed)]]);
     }
 
     private function withAmounts(Request $request): bool

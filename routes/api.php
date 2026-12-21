@@ -1,10 +1,12 @@
 <?php
 
+use App\Enums\Activity;
 use App\Enums\ApiScope;
 use App\Http\Controllers\Api\Connect\ConnectController;
 use App\Http\Controllers\Api\Connect\PublicConnectController;
 use App\Http\Controllers\Api\CourierAppUploadController;
 use App\Http\Controllers\Api\CspReportController;
+use App\Http\Controllers\Api\DirectionApiController;
 use App\Http\Controllers\Api\PublicV1\PublicAccountController;
 use App\Http\Controllers\Api\PublicV1\PublicApiController;
 use App\Http\Controllers\Api\V1\AlertWhatsAppController;
@@ -121,6 +123,36 @@ Route::post('legacy-import', [LegacyImportController::class, 'receive'])->middle
 
 // Application Android des livreurs : APK envoyé par GitHub après compilation (clé d'envoi)
 Route::post('internal/courier-app', [CourierAppUploadController::class, 'store'])->middleware('throttle:10,1')->name('courier-app.upload');
+
+// API de direction, lue par Logistica Direction (clé ld_…) : lecture seule, sauf les objectifs. Voir docs/API-DIRECTION.md
+Route::prefix('direction/v1')->name('direction.')->middleware('throttle:direction-api')->controller(DirectionApiController::class)->group(function () {
+    Route::middleware('direction.key')->group(function () {
+        Route::get('me', 'me')->name('me');
+        Route::get('overview', 'overview')->name('overview');
+        Route::get('forecast', 'forecast')->name('forecast');
+        Route::get('simulator', 'simulator')->name('simulator');
+        Route::get('activities/{activity}', 'activity')->whereIn('activity', Activity::values())->name('activity');
+        Route::get('teams', 'teams')->name('teams');
+        Route::get('objectives', 'objectives')->name('objectives');
+        Route::get('alerts', 'alerts')->name('alerts');
+        // Argent
+        Route::get('finances', 'finances')->name('finances');
+        Route::get('profitability', 'profitability')->name('profitability');
+        Route::get('performance', 'performance')->name('performance');
+        Route::get('fixed-costs', 'fixedCosts')->name('fixed-costs');
+        // Gouvernance
+        Route::get('governance/overview', 'activityOverview')->name('governance.overview');
+        Route::get('governance/deliveries', 'deliveries')->name('governance.deliveries');
+        Route::get('governance/quality', 'quality')->name('governance.quality');
+        Route::get('governance/zones', 'zones')->name('governance.zones');
+        Route::get('governance/merchants', 'merchants')->name('governance.merchants');
+        Route::get('governance/clients', 'clients')->name('governance.clients');
+        Route::get('governance/vehicles', 'vehicles')->name('governance.vehicles');
+        Route::get('governance/field-events', 'fieldEvents')->name('governance.field-events');
+    });
+    // Seule écriture, pour les clés créées avec ce droit
+    Route::put('objectives', 'saveObjectives')->middleware('direction.key:objectives')->name('objectives.update');
+});
 
 // API publique des marchands (clé API, quota par clé) : contrat documenté dans public/docs/openapi.yaml
 Route::prefix('public/v1')->name('public.')->middleware(['api.key', 'throttle:public-api'])->controller(PublicApiController::class)->group(function () {

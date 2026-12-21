@@ -4,6 +4,7 @@ namespace App\Services\Reports;
 
 use App\Enums\Activity;
 use App\Models\Company;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Réglages des statistiques (Statistiques › Objectifs et Rentabilité) :
@@ -16,7 +17,8 @@ class StatsSettings
     public const GOALS = ['delivered', 'revenue', 'success_rate', 'margin'];
 
     /**
-     * Objectifs du mois par activité et pour les équipes (Statistiques › Objectifs) : indicateur => valeur visée.
+     * Objectifs du mois par activité, pour les équipes et pour toute l'entreprise (Statistiques › Objectifs) :
+     * indicateur => valeur visée. « ecommerce » s'ajoute aux indicateurs communs des activités.
      * Pour chaque indicateur : son libellé, son unité et son sens (une hausse est-elle une bonne nouvelle ?).
      */
     public const OBJECTIVES = [
@@ -26,16 +28,23 @@ class StatsSettings
             'delivered' => ['label' => 'Courses livrées', 'kind' => 'number', 'higher' => true],
             'quality' => ['label' => 'Qualité', 'kind' => 'percent', 'higher' => true],
         ],
+        'ecommerce' => [
+            'margin_per_delivery' => ['label' => 'Marge nette par colis livré', 'kind' => 'money', 'higher' => true],
+        ],
         'teams' => [
             'per_day' => ['label' => 'Livraisons par livreur et par jour', 'kind' => 'decimal', 'higher' => true],
             'success_rate' => ['label' => 'Taux de réussite', 'kind' => 'percent', 'higher' => true],
             'minutes' => ['label' => 'Temps moyen par mission', 'kind' => 'minutes', 'higher' => false],
             'pay_per_delivery' => ['label' => 'Paie par course livrée', 'kind' => 'money', 'higher' => false],
         ],
+        'global' => [
+            'revenue' => ['label' => 'Chiffre d\'affaires', 'kind' => 'money', 'higher' => true],
+            'margin' => ['label' => 'Marge nette', 'kind' => 'money', 'higher' => true],
+        ],
     ];
 
-    /** Ce que visent les objectifs : chaque activité, puis les équipes */
-    public const OBJECTIVE_SCOPES = ['ecommerce', 'distribution', 'mad', 'teams'];
+    /** Ce que visent les objectifs : chaque activité, les équipes, puis toute l'entreprise */
+    public const OBJECTIVE_SCOPES = ['ecommerce', 'distribution', 'mad', 'teams', 'global'];
 
     public const DEFAULTS = [
         'goals' => ['delivered' => null, 'revenue' => null, 'success_rate' => null, 'margin' => null],
@@ -223,7 +232,65 @@ class StatsSettings
     }
 
     /**
-     * Objectifs : pour chaque activité et pour les équipes, la valeur visée de chaque indicateur (null : pas d'objectif).
+     * Indicateurs qu'on peut viser pour une activité, les équipes ou toute l'entreprise.
+     *
+     * @return array<string, array{label: string, kind: string, higher: bool}>
+     */
+    public static function objectiveMetrics(string $scope): array
+    {
+        return match ($scope) {
+            'teams', 'global' => self::OBJECTIVES[$scope],
+            'ecommerce' => [...self::OBJECTIVES['activity'], ...self::OBJECTIVES['ecommerce']],
+            default => self::OBJECTIVES['activity'],
+        };
+    }
+
+    /**
+     * Règles de saisie des objectifs (écran Objectifs et API de direction).
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    public static function objectiveRules(): array
+    {
+        $rules = ['objectives' => ['required', 'array:'.implode(',', self::OBJECTIVE_SCOPES)]];
+        foreach (self::OBJECTIVE_SCOPES as $scope) {
+            $metrics = self::objectiveMetrics($scope);
+            $rules["objectives.{$scope}"] = ['nullable', 'array:'.implode(',', array_keys($metrics))];
+            foreach ($metrics as $key => $metric) {
+                $rules["objectives.{$scope}.{$key}"] = ['nullable', 'numeric',
+                    str_starts_with($key, 'margin') ? 'min:-1000000000' : 'min:0', $metric['kind'] === 'percent' ? 'max:100' : 'max:100000000000'];
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
+     * Enregistre des objectifs déjà validés : seuls les indicateurs envoyés changent, les autres restent.
+     *
+     * @param  array<string, array<string, mixed>|null>  $input
+     * @return array<string, array<string, int|float|null>> tous les objectifs, après enregistrement
+     */
+    public static function storeObjectives(Company $company, array $input): array
+    {
+        return DB::transaction(function () use ($company, $input) {
+            // Relu sous verrou : ces réglages partagent une colonne avec les alertes et les exports
+            $company = Company::query()->lockForUpdate()->findOrFail($company->id);
+            $settings = (array) ($company->stats_settings ?? []);
+            $objectives = self::cleanObjectives((array) ($settings['objectives'] ?? []));
+            foreach ($input as $scope => $values) {
+                $objectives[$scope] = [...$objectives[$scope], ...(array) $values];
+            }
+            $objectives = self::cleanObjectives($objectives);
+            $company->update(['stats_settings' => [...$settings, 'objectives' => $objectives]]);
+
+            return $objectives;
+        });
+    }
+
+    /**
+     * Objectifs : pour chaque activité, les équipes et toute l'entreprise, la valeur visée de chaque indicateur
+     * (null : pas d'objectif).
      *
      * @param  array<string, mixed>  $input
      * @return array<string, array<string, int|float|null>>
@@ -232,7 +299,7 @@ class StatsSettings
     {
         $out = [];
         foreach (self::OBJECTIVE_SCOPES as $scope) {
-            foreach (self::OBJECTIVES[$scope === 'teams' ? 'teams' : 'activity'] as $key => $metric) {
+            foreach (self::objectiveMetrics($scope) as $key => $metric) {
                 $v = $input[$scope][$key] ?? null;
                 $out[$scope][$key] = $v === null || $v === '' || ! is_numeric($v) ? null
                     : (in_array($metric['kind'], ['percent', 'decimal'], true) ? round((float) $v, 1) : (int) $v);
