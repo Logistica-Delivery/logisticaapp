@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\V1\LoginRequest;
 use App\Http\Resources\V1\UserResource;
 use App\Models\User;
+use App\Services\Auth\TwoFactor;
 use App\Support\PhoneNumber;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -73,7 +74,26 @@ class AuthController extends Controller
             return response()->json(['message' => 'Compte suspendu. Contactez votre administrateur.'], 403);
         }
 
-        return response()->json(self::session($user, $request->input('device_name') ?: 'api'));
+        return response()->json(self::open($user, $request->input('device_name') ?: 'api'));
+    }
+
+    /**
+     * Après le mot de passe (ou un lien, ou un nouveau mot de passe) : session ouverte, ou, si la double
+     * authentification est activée, un défi de 5 minutes à compléter par le code (auth/two-factor/verify).
+     *
+     * @return array<string, mixed>
+     */
+    public static function open(User $user, string $device = 'api'): array
+    {
+        if ($user->hasTwoFactor()) {
+            return [
+                'two_factor' => true,
+                'challenge' => app(TwoFactor::class)->challenge($user, $device),
+                'expires_in' => TwoFactor::CHALLENGE_MINUTES * 60,
+            ];
+        }
+
+        return self::session($user, $device);
     }
 
     /**

@@ -60,6 +60,7 @@ import PhoneVerificationStep from '../../components/auth/PhoneVerificationStep.v
 import { loadBranding } from '../../composables/useBranding'
 import { clearPending, readPending, savePending } from '../../composables/usePendingVerification'
 import { useAuthStore } from '../../stores/auth'
+import { LOGIN_PAGES } from '../../bootstrap/session'
 import { useToastStore } from '../../stores/toasts'
 
 const THEMES = {
@@ -119,7 +120,12 @@ async function reset() {
       password_confirmation: passwordConfirmation.value,
     })
     clearPending('password_reset')
-    auth.startSession(data)
+    // Double authentification activée : le code est demandé sur la page de connexion de l'équipe
+    if (!auth.startSession(data)) {
+      toasts.success('Mot de passe changé. Tapez maintenant le code de votre application d\'authentification.')
+      router.replace(LOGIN_PAGES.admin)
+      return
+    }
     toasts.success('Mot de passe changé. Vous êtes connecté.')
     router.replace(auth.homeRoute)
   } catch (e) {

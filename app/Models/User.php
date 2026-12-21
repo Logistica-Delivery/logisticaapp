@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\Activity;
+use App\Enums\Permission;
 use App\Enums\Role;
 use App\Enums\UserStatus;
 use App\Support\PhoneNumber;
@@ -57,6 +58,8 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'two_factor_secret',
+        'two_factor_recovery_codes',
     ];
 
     protected function casts(): array
@@ -74,6 +77,11 @@ class User extends Authenticatable
             'zone_ids' => 'array',
             'hub_ids' => 'array',
             'status' => UserStatus::class,
+            // Double authentification : secret chiffré, empreintes des codes de secours
+            'two_factor_secret' => 'encrypted',
+            'two_factor_recovery_codes' => 'encrypted:array',
+            'two_factor_confirmed_at' => 'datetime',
+            'two_factor_last_step' => 'integer',
         ];
     }
 
@@ -323,6 +331,27 @@ class User extends Authenticatable
             $this->merchant_id !== null => 'merchant',
             default => 'staff',
         };
+    }
+
+    /** Double authentification activée (premier code confirmé) */
+    public function hasTwoFactor(): bool
+    {
+        return $this->two_factor_confirmed_at !== null && $this->two_factor_secret !== null;
+    }
+
+    /**
+     * Double authentification obligatoire : administrateurs, et comptes de l'équipe qui manient l'argent
+     * (caisse : encaisser et reverser ; factures : émettre et encaisser).
+     */
+    public function requiresTwoFactor(): bool
+    {
+        if (! $this->isStaff()) {
+            return false;
+        }
+
+        return $this->roleKey() === Role::Admin->value
+            || $this->hasPermissionTo(Permission::FinanceManage->value)
+            || $this->hasPermissionTo(Permission::InvoicesManage->value);
     }
 
     public function isActive(): bool

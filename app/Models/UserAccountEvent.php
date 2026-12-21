@@ -40,6 +40,16 @@ class UserAccountEvent extends Model
     /** Compte supprimé alors qu'il avait un historique : anonymisé et archivé */
     public const ARCHIVED = 'archived';
 
+    public const TWO_FACTOR_ENABLED = 'two_factor_enabled';
+
+    public const TWO_FACTOR_DISABLED = 'two_factor_disabled';
+
+    public const TWO_FACTOR_RESET = 'two_factor_reset';
+
+    public const TWO_FACTOR_CODES_RENEWED = 'two_factor_codes_renewed';
+
+    public const TWO_FACTOR_RECOVERY_USED = 'two_factor_recovery_used';
+
     protected $fillable = ['company_id', 'user_id', 'actor_id', 'action', 'data'];
 
     protected function casts(): array
@@ -84,6 +94,11 @@ class UserAccountEvent extends Model
             self::LOGGED_OUT => 'Déconnecté de tous ses appareils',
             self::SEEN_AS => '« Voir comme ce compte » utilisé',
             self::ARCHIVED => 'Compte supprimé : données personnelles effacées, historique conservé',
+            self::TWO_FACTOR_ENABLED => 'Double authentification activée',
+            self::TWO_FACTOR_DISABLED => 'Double authentification désactivée',
+            self::TWO_FACTOR_RESET => 'Double authentification réinitialisée (sessions fermées)',
+            self::TWO_FACTOR_CODES_RENEWED => 'Nouveaux codes de secours',
+            self::TWO_FACTOR_RECOVERY_USED => 'Connexion avec un code de secours (reste '.($d['left'] ?? '?').')',
             default => $this->action,
         };
     }

@@ -98,6 +98,7 @@ use App\Http\Controllers\Api\V1\StockMovementController;
 use App\Http\Controllers\Api\V1\StorageContractController;
 use App\Http\Controllers\Api\V1\SupplyController;
 use App\Http\Controllers\Api\V1\TrackingController;
+use App\Http\Controllers\Api\V1\TwoFactorController;
 use App\Http\Controllers\Api\V1\UserController;
 use App\Http\Controllers\Api\V1\VehicleController;
 use App\Http\Controllers\Api\V1\VerificationController;
@@ -176,6 +177,10 @@ Route::prefix('v1')->name('v1.')->group(function () {
     Route::post('auth/login', [AuthController::class, 'login'])
         ->middleware('throttle:login')
         ->name('auth.login');
+    // Connexion, deuxième étape : code de l'application d'authentification ou code de secours
+    Route::post('auth/two-factor/verify', [TwoFactorController::class, 'verify'])
+        ->middleware('throttle:10,1')
+        ->name('auth.two-factor.verify');
 
     // Inscription des e-commerçants et mot de passe oublié : numéro vérifié par WhatsApp ou SMS
     Route::get('signup', [SignupController::class, 'options'])->name('signup.options');
@@ -222,12 +227,20 @@ Route::prefix('v1')->name('v1.')->group(function () {
     Route::get('reschedule/{token}', [PublicRescheduleController::class, 'show'])->middleware('throttle:30,1')->name('reschedule.show');
     Route::post('reschedule/{token}', [PublicRescheduleController::class, 'store'])->middleware('throttle:10,1')->name('reschedule.store');
 
-    Route::middleware(['auth:sanctum', 'active', 'throttle:tenant'])->group(function () {
+    Route::middleware(['auth:sanctum', 'active', 'two-factor', 'throttle:tenant'])->group(function () {
         // Étiquettes imprimées (date, nombre d'impressions)
         Route::post('orders/labels/printed', [LabelController::class, 'printed'])->middleware('throttle:60,1')->name('orders.labels.printed');
         Route::get('auth/me', [AuthController::class, 'me'])->name('auth.me');
         Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
         Route::put('auth/password', [PasswordController::class, 'update'])->middleware('throttle:10,1')->name('auth.password');
+        // Double authentification de la personne connectée (Mon compte › Sécurité)
+        Route::prefix('auth/two-factor')->name('auth.two-factor.')->controller(TwoFactorController::class)->group(function () {
+            Route::get('/', 'show')->name('show');
+            Route::post('setup', 'setup')->middleware('throttle:10,1')->name('setup');
+            Route::post('confirm', 'confirm')->middleware('throttle:10,1')->name('confirm');
+            Route::post('recovery-codes', 'recoveryCodes')->middleware('throttle:10,1')->name('recovery-codes');
+            Route::delete('/', 'destroy')->middleware('throttle:10,1')->name('destroy');
+        });
         Route::post('company/logo', [BrandingController::class, 'upload'])->name('company.logo.store');
         Route::delete('company/logo', [BrandingController::class, 'destroy'])->name('company.logo.destroy');
         // Apparence des espaces : couleurs, noms et icônes des applications
@@ -261,6 +274,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         // Page Utilisateurs : compteurs, déconnexion de tous les appareils, historique, lien de connexion WhatsApp
         Route::get('users/summary', [UserController::class, 'summary'])->name('users.summary');
         Route::post('users/{user}/logout', [UserController::class, 'logout'])->name('users.logout');
+        Route::post('users/{user}/two-factor/reset', [TwoFactorController::class, 'reset'])->name('users.two-factor.reset');
         Route::get('users/{user}/history', [UserController::class, 'history'])->name('users.history');
         // Suppression d'un compte : aperçu (définitive ou archivage, ce qui l'empêche) avant DELETE users/{user}
         Route::get('users/{user}/removal', [UserController::class, 'removal'])->name('users.removal');

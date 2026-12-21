@@ -114,4 +114,12 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    | Double authentification obligatoire (administrateurs, caisse, factures) : les comptes concernés qui ne
+    | l'ont pas activée ne voient que la page qui l'active. Coupée dans les tests (sauf ceux qui la vérifient).
+    */
+    'two_factor' => [
+        'enforce' => (bool) env('TWO_FACTOR_ENFORCE', true),
+    ],
+
 ];
