@@ -161,7 +161,7 @@ Route::prefix('public/v1')->name('public.')->middleware(['api.key', 'throttle:pu
 });
 
 // Annuaire des entreprises de livraison (adresse de la plateforme) et connexion en un clic d'une application
-// au compte d'un e-commerçant (adresse de l'entreprise) ; contrat : directory et connect-token (habibou84/socle)
+// au compte d'un e-commerçant (adresse de l'entreprise) ; contrat : directory et connect-token (packages/socle)
 Route::get('public/directory', [PublicConnectController::class, 'directory'])->middleware('throttle:60,1')->name('public.directory');
 Route::prefix('public/connect')->name('public.connect.')->controller(PublicConnectController::class)->group(function () {
     Route::get('client', 'client')->middleware('throttle:60,1')->name('client');
