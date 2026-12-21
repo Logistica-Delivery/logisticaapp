@@ -75,6 +75,6 @@ class PasswordResetController extends Controller
             $user->tokens()->delete();
         });
 
-        return response()->json(AuthController::session($user->fresh(), 'nouveau-mot-de-passe'));
+        return response()->json(AuthController::open($user->fresh(), 'nouveau-mot-de-passe'));
     }
 }

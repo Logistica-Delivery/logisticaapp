@@ -355,6 +355,8 @@ function actions(u) {
   if (manage && u.status === 'active') list.push({ key: 'invite', icon: 'message', label: 'Lien de connexion par WhatsApp' })
   if (auth.can('users.view')) list.push({ key: 'history', icon: 'historique', label: 'Historique du compte' })
   if (auth.can('users.manage') && u.id !== auth.user.id && (manage || u.merchant_id)) list.push({ key: 'logout', icon: 'deconnexion', label: 'Déconnecter de tous ses appareils' })
+  // Téléphone perdu : un autre administrateur efface sa double authentification
+  if (auth.user?.role === 'admin' && u.id !== auth.user.id && u.two_factor_enabled && manage) list.push({ key: 'two_factor_reset', icon: 'securite', label: 'Réinitialiser la double authentification' })
   if (manage && u.status === 'active') list.push({ key: 'suspend', icon: 'pause', label: 'Suspendre le compte', danger: true })
   if (auth.can('users.manage') && u.id !== auth.user.id && (manage || u.merchant_id)) list.push({ key: 'remove', icon: 'supprimer', label: 'Supprimer le compte', danger: true })
   return list
@@ -371,6 +373,7 @@ function run(key, u) {
     invite: () => invite(u),
     history: () => openHistory(u),
     logout: () => ask('logout', u),
+    two_factor_reset: () => ask('two_factor_reset', u),
     suspend: () => ask('suspend', u),
     remove: () => { removing.value = { id: u.id, name: u.name, courier: !!u.courier_id } },
   })[key]?.()
@@ -380,6 +383,7 @@ function ask(kind, u) {
   confirm.value = {
     suspend: { title: `Suspendre ${u.name} ?`, text: 'Le compte est déconnecté de tous ses appareils et ne peut plus se connecter. Rien n\'est effacé : vous pourrez le réactiver.', button: 'Suspendre', danger: true, run: () => patchStatus(u, 'suspended') },
     reactivate: { title: `Réactiver ${u.name} ?`, text: 'La personne pourra de nouveau se connecter avec son mot de passe, ou avec un lien de connexion.', button: 'Réactiver', run: () => patchStatus(u, 'active') },
+    two_factor_reset: { title: `Réinitialiser la double authentification de ${u.name} ?`, text: 'À faire seulement si la personne a perdu son téléphone et ses codes de secours. Elle est déconnectée de tous ses appareils ; si son rôle l\'impose, elle devra réactiver la double authentification à sa prochaine connexion.', button: 'Réinitialiser', danger: true, run: () => resetTwoFactor(u) },
     logout: { title: `Déconnecter ${u.name} ?`, text: 'Toutes ses sessions sont fermées (téléphone, ordinateur). Le compte reste actif : il se reconnecte avec son mot de passe.', button: 'Déconnecter partout', run: () => logout(u) },
   }[kind]
 }
@@ -399,6 +403,7 @@ async function act(fn, success) {
 }
 const patchStatus = (u, status) => act(() => http.patch(`/users/${u.id}`, { status }), status === 'active' ? 'Compte réactivé.' : 'Compte suspendu.')
 const logout = (u) => act(() => http.post(`/users/${u.id}/logout`), 'Déconnecté de tous ses appareils.')
+const resetTwoFactor = (u) => act(() => http.post(`/users/${u.id}/two-factor/reset`), 'Double authentification réinitialisée.')
 
 async function invite(u) {
   try {
