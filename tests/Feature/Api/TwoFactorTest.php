@@ -152,6 +152,17 @@ class TwoFactorTest extends TestCase
         $this->getJson('/api/v1/orders')->assertOk();
     }
 
+    public function test_the_obligation_can_be_suspended(): void
+    {
+        config(['auth.two_factor.enforce' => false]);
+        $admin = $this->staff();
+
+        $this->assertFalse($admin->requiresTwoFactor());
+        Sanctum::actingAs($admin);
+        $this->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.two_factor_required', false);
+        $this->getJson('/api/v1/users')->assertOk();
+    }
+
     public function test_a_required_account_cannot_disable_it(): void
     {
         $admin = $this->staff();

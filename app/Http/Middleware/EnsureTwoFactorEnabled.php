@@ -19,7 +19,7 @@ class EnsureTwoFactorEnabled
     {
         $user = $request->user();
 
-        if ($user !== null && config('auth.two_factor.enforce') && ! $user->hasTwoFactor() && $user->requiresTwoFactor() && ! $request->routeIs(...self::OPEN)) {
+        if ($user !== null && ! $user->hasTwoFactor() && $user->requiresTwoFactor() && ! $request->routeIs(...self::OPEN)) {
             return response()->json([
                 'message' => 'Activez la double authentification pour continuer (Mon compte › Sécurité).',
                 'code' => 'two_factor_setup_required',

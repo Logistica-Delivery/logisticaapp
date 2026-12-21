@@ -345,7 +345,8 @@ class User extends Authenticatable
      */
     public function requiresTwoFactor(): bool
     {
-        if (! $this->isStaff()) {
+        // Obligation suspendue (TWO_FACTOR_ENFORCE=false) : la double authentification reste possible, pas imposée
+        if (! config('auth.two_factor.enforce') || ! $this->isStaff()) {
             return false;
         }
 
