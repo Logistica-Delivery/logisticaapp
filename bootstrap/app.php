@@ -11,6 +11,7 @@ use App\Http\Middleware\LogSensitiveChange;
 use App\Http\Middleware\PreprodGate;
 use App\Http\Middleware\PreventIndexing;
 use App\Http\Middleware\SecurityHeaders;
+use App\Http\Middleware\TrustProxies;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -41,6 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // Préproduction : fermée au public par un code d'accès, jamais indexée
         $middleware->prepend(PreprodGate::class);
+        $middleware->replace(Illuminate\Http\Middleware\TrustProxies::class, TrustProxies::class);
         $middleware->append(PreventIndexing::class);
         $middleware->append(SecurityHeaders::class);
         $middleware->encryptCookies(except: [PreprodGate::COOKIE]);
