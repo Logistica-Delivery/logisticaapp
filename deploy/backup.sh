@@ -15,7 +15,9 @@
 # Surveillance : BACKUP_PING_URL dans .env (ex. https://hc-ping.com/…, healthchecks.io) est appelée à chaque
 # sauvegarde de la nuit réussie, et <adresse>/fail en cas d'échec ; le service prévient si rien n'arrive.
 #
-# BACKUP_LOCAL_ONLY=1 : ni copie hors du serveur, ni signal de surveillance (utilisé par deploy/update.sh).
+# Le résultat est aussi noté dans l'application (backup:report), pour l'écran « Sécurité et données » de Logistica Direction.
+#
+# BACKUP_LOCAL_ONLY=1 : ni copie hors du serveur, ni signal de surveillance, ni note dans l'application (utilisé par deploy/update.sh).
 #
 # Restauration (attention : remplace la base actuelle) :
 #   gunzip -c /var/backups/logistica/<fichier>.sql.gz | docker compose exec -T postgres psql -U <DB_USERNAME> -d <DB_DATABASE>
@@ -38,8 +40,13 @@ ping() {
     [[ -z "$local_only" && -z "$label" && -n "$ping_url" ]] || return 0
     curl -fsS -m 10 --retry 3 -o /dev/null "$ping_url$1" || true
 }
+# Résultat noté dans Logistica, qui le donne à Logistica Direction ; sans effet sur la sauvegarde si l'application est arrêtée
+report() {
+    [[ -z "$local_only" && -z "$label" ]] || return 0
+    timeout 60 docker compose exec -T -u www-data app php artisan backup:report "$@" < /dev/null > /dev/null 2>&1 || true
+}
 # Toute erreur (base injoignable, disque plein, copie hors du serveur refusée) : signalée à la surveillance
-trap 'rc=$?; echo "$(date "+%F %T") ÉCHEC de la sauvegarde (ligne $LINENO)$([[ $rc == 124 ]] && echo " : délai dépassé, stockage injoignable ?")" >&2; ping /fail' ERR
+trap 'rc=$?; echo "$(date "+%F %T") ÉCHEC de la sauvegarde (ligne $LINENO)$([[ $rc == 124 ]] && echo " : délai dépassé, stockage injoignable ?")" >&2; ping /fail; report --failed' ERR
 
 dir="/var/backups/$project"
 mkdir -p "$dir"
@@ -194,6 +201,9 @@ offsite_copy() {
 
 if [[ -z "$local_only" && -z "$label" && -f "$offsite" ]]; then
     offsite_copy
+    report --offsite
+else
+    report
 fi
 
 ping ""

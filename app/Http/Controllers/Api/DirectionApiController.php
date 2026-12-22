@@ -20,6 +20,7 @@ use App\Services\Reports\ServiceQuality;
 use App\Services\Reports\Statistics;
 use App\Services\Reports\StatsAlerts;
 use App\Services\Reports\StatsSettings;
+use App\Services\Security\SecurityReport;
 use App\Services\Vehicles\VehicleStats;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -219,7 +220,13 @@ class DirectionApiController extends Controller
     /** Alertes du moment, selon les réglages de Logistica. Rien n'est envoyé : l'application de direction s'en charge */
     public function alerts(Request $request, StatsAlerts $alerts): JsonResponse
     {
-        return $this->data(['alerts' => $alerts->detect($this->company($request))]);
+        return $this->data(['alerts' => $alerts->forDirection($this->company($request))]);
+    }
+
+    /** Sauvegardes, comptes protégés, connexions inhabituelles, modifications sensibles */
+    public function security(Request $request, SecurityReport $report): JsonResponse
+    {
+        return $this->data($report->build($this->company($request)));
     }
 
     private function company(Request $request): Company

@@ -32,7 +32,7 @@ class DirectionApiTest extends TestCase
     use BuildsDeliveryWorld, RefreshDatabase;
 
     private const READ = [
-        'me', 'overview', 'forecast', 'simulator', 'activities/ecommerce', 'activities/distribution', 'activities/mad', 'teams', 'objectives', 'alerts',
+        'me', 'overview', 'forecast', 'simulator', 'activities/ecommerce', 'activities/distribution', 'activities/mad', 'teams', 'objectives', 'alerts', 'security',
         'finances', 'profitability', 'performance', 'fixed-costs', 'governance/overview', 'governance/deliveries', 'governance/quality',
         'governance/zones', 'governance/merchants', 'governance/clients', 'governance/vehicles', 'governance/field-events',
     ];
