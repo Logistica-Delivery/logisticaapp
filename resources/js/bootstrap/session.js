@@ -76,6 +76,16 @@ export function setSpace(space) {
   return true
 }
 
+/** Identifiant de cet appareil, au hasard : signale à la direction la connexion d'un administrateur depuis un appareil inconnu */
+export function deviceId() {
+  let id = read('device')
+  if (!id) {
+    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+    write('device', id)
+  }
+  return id
+}
+
 export const getToken = () => read(`token:${current}`)
 export const setToken = (token) => write(`token:${current}`, token)
 export const getCachedUser = () => {

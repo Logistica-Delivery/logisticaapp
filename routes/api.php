@@ -135,6 +135,7 @@ Route::prefix('direction/v1')->name('direction.')->middleware('throttle:directio
         Route::get('teams', 'teams')->name('teams');
         Route::get('objectives', 'objectives')->name('objectives');
         Route::get('alerts', 'alerts')->name('alerts');
+        Route::get('security', 'security')->name('security');
         // Argent
         Route::get('finances', 'finances')->name('finances');
         Route::get('profitability', 'profitability')->name('profitability');
@@ -298,9 +299,9 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('module', 'module')->name('module');
         });
         Route::get('roles', [RoleController::class, 'index'])->name('roles.index');
-        Route::post('roles', [RoleController::class, 'store'])->name('roles.store');
-        Route::put('roles/{role}', [RoleController::class, 'update'])->name('roles.update');
-        Route::delete('roles/{role}', [RoleController::class, 'destroy'])->name('roles.destroy');
+        Route::post('roles', [RoleController::class, 'store'])->middleware('sensitive')->name('roles.store');
+        Route::put('roles/{role}', [RoleController::class, 'update'])->middleware('sensitive')->name('roles.update');
+        Route::delete('roles/{role}', [RoleController::class, 'destroy'])->middleware('sensitive')->name('roles.destroy');
         Route::apiResource('companies', CompanyController::class)->only(['show', 'update']);
         Route::get('users/{user}/access', [UserController::class, 'access'])->name('users.access');
         // Page Utilisateurs : compteurs, déconnexion de tous les appareils, historique, lien de connexion WhatsApp
@@ -348,7 +349,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         // Grilles de tarifs (la liste sert aussi à rattacher un client à sa grille)
         Route::get('pricing-grids', [PricingGridController::class, 'index'])->name('pricing-grids.index');
-        Route::middleware('can:pricing.manage')->group(function () {
+        Route::middleware(['can:pricing.manage', 'sensitive'])->group(function () {
             Route::apiResource('pricing-grids', PricingGridController::class)->except('index');
             Route::put('pricing-grids/{pricing_grid}/rules', [PricingGridController::class, 'syncRules'])->name('pricing-grids.rules');
             Route::put('pricing-grids/{pricing_grid}/surcharges', [PricingGridController::class, 'syncSurcharges'])->name('pricing-grids.surcharges');
@@ -730,9 +731,9 @@ Route::prefix('v1')->name('v1.')->group(function () {
         // Tous les contrats (Distribution › Contrats)
         Route::get('billing-plans', [BillingPlanController::class, 'all'])->name('billing-plans.index');
         Route::get('merchants/{merchant}/billing-plans', [BillingPlanController::class, 'index'])->name('merchants.billing-plans.index');
-        Route::post('merchants/{merchant}/billing-plans', [BillingPlanController::class, 'store'])->name('merchants.billing-plans.store');
-        Route::patch('billing-plans/{billingPlan}', [BillingPlanController::class, 'update'])->name('billing-plans.update');
-        Route::delete('billing-plans/{billingPlan}', [BillingPlanController::class, 'destroy'])->name('billing-plans.destroy');
+        Route::post('merchants/{merchant}/billing-plans', [BillingPlanController::class, 'store'])->middleware('sensitive')->name('merchants.billing-plans.store');
+        Route::patch('billing-plans/{billingPlan}', [BillingPlanController::class, 'update'])->middleware('sensitive')->name('billing-plans.update');
+        Route::delete('billing-plans/{billingPlan}', [BillingPlanController::class, 'destroy'])->middleware('sensitive')->name('billing-plans.destroy');
         // Papiers des contrats (contrat signé, avenant…) : distribution et MAD, stockage, location de véhicule
         Route::controller(ContractDocumentController::class)->group(function () {
             Route::get('contracts/{type}/{id}/documents', 'index')->whereIn('type', ['billing_plan', 'storage', 'lease'])->whereNumber('id')->name('contracts.documents.index');
@@ -753,7 +754,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::put('merchant/routines/{routine}', 'updateMine')->name('merchant.routines.update');
             Route::delete('merchant/routines/{routine}', 'destroyMine')->name('merchant.routines.destroy');
         });
-        Route::controller(ClientRateController::class)->group(function () {
+        Route::controller(ClientRateController::class)->middleware('sensitive')->group(function () {
             Route::get('client-rates/clients', 'clients')->name('client-rates.clients');
             Route::get('distribution-rates', 'distribution')->name('distribution-rates.index');
             Route::put('distribution-rates', 'updateDistribution')->name('distribution-rates.update');

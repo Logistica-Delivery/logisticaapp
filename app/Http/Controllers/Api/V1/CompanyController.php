@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\V1\UpdateCompanyRequest;
 use App\Http\Resources\V1\CompanyResource;
 use App\Models\Company;
+use App\Models\SecurityEvent;
 use App\Policies\CompanyPolicy;
 use App\Services\Departments\DepartmentSettings;
 use App\Services\Destinations\DestinationSettings;
@@ -20,6 +21,7 @@ use App\Services\Photos\PhotoSettings;
 use App\Services\Ratings\RatingSettings;
 use App\Services\Reports\DashboardSettings;
 use App\Services\Reports\StatsSettings;
+use App\Services\Security\SecurityLog;
 use App\Services\Shifts\ShiftSettings;
 use App\Services\Vehicles\VehicleSettings;
 use App\Support\InvoicePayments;
@@ -105,6 +107,9 @@ class CompanyController extends Controller
                 'Vous n\'avez pas le droit de modifier ce réglage ('.CompanyPolicy::permissionFor($field)->label().').');
         }
         $company->save();
+        if ($company->wasChanged(['invoice_payment_info', 'invoice_payment_methods'])) {
+            app(SecurityLog::class)->change($request->user(), SecurityEvent::PAYMENT, 'Coordonnées de paiement de l\'entreprise modifiées');
+        }
 
         return CompanyResource::make($company->loadCount('users'));
     }

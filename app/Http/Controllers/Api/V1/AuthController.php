@@ -7,6 +7,7 @@ use App\Http\Requests\V1\LoginRequest;
 use App\Http\Resources\V1\UserResource;
 use App\Models\User;
 use App\Services\Auth\TwoFactor;
+use App\Services\Security\SecurityLog;
 use App\Support\PhoneNumber;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -104,6 +105,7 @@ class AuthController extends Controller
     public static function session(User $user, string $device = 'api'): array
     {
         $user->forceFill(['last_login_at' => now()])->save();
+        app(SecurityLog::class)->login($user);
 
         // La réponse décrit l'espace de ce compte (droits, état de l'abonnement) : il est
         // l'utilisateur de la requête dès maintenant

@@ -7,6 +7,7 @@ use App\Http\Middleware\EnsureApiScope;
 use App\Http\Middleware\EnsureIdempotency;
 use App\Http\Middleware\EnsureTwoFactorEnabled;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Http\Middleware\LogSensitiveChange;
 use App\Http\Middleware\PreprodGate;
 use App\Http\Middleware\PreventIndexing;
 use App\Http\Middleware\SecurityHeaders;
@@ -51,6 +52,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'direction.key' => AuthenticateDirectionKey::class,
             'api.scope' => EnsureApiScope::class,
             'idempotent' => EnsureIdempotency::class,
+            'sensitive' => LogSensitiveChange::class,
             'role' => RoleMiddleware::class,
             'permission' => PermissionMiddleware::class,
         ]);
