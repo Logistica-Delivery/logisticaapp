@@ -123,6 +123,9 @@ class AppServiceProvider extends ServiceProvider
             ]);
         });
 
+        RateLimiter::for('direction-api', fn (Request $request) => Limit::perMinute((int) config('services.direction_api.rate_limit', 60))
+            ->by(preg_match('/^ld_([a-z0-9]{8})_/', (string) $request->bearerToken(), $m) ? 'direction-key:'.$m[1] : 'direction-ip:'.$request->ip()));
+
         RateLimiter::for('public-api', function (Request $request) {
             $key = (string) ($request->bearerToken() ?? $request->header('X-Api-Key'));
 

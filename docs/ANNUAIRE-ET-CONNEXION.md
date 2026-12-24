@@ -1,7 +1,7 @@
 # Annuaire des entreprises de livraison et connexion en un clic
 
 Objectif : les clients trouvent une entreprise de livraison fiable, et les entreprises de livraison trouvent
-de nouveaux clients. Contrat partagé avec Jibiat Marchand : `habibou84/socle`, schémas `directory` et `connect-token`.
+de nouveaux clients. Contrat partagé avec Jibiat Marchand : `packages/socle`, schémas `directory` et `connect-token`.
 
 ## Annuaire
 

@@ -5,7 +5,8 @@
  * réelle du visiteur et le protocole. Indispensable derrière Cloudflare, sinon toutes les
  * requêtes semblent venir de Cloudflare (limites de tentatives partagées par tout le monde).
  *
- * TRUSTED_PROXIES : « cloudflare », une liste d'adresses séparées par des virgules, ou « * ».
+ * TRUSTED_PROXIES : « cloudflare », une liste d'adresses séparées par des virgules, ou « * » quand
+ * Nginx donne déjà la vraie adresse (installation habituelle). Voir App\Http\Middleware\TrustProxies.
  */
 $cloudflare = [
     // https://www.cloudflare.com/ips/

@@ -60,6 +60,7 @@ import { useRoute, useRouter } from 'vue-router'
 import http, { apiErrorMessage } from '../../bootstrap/axios'
 import BrandLogo from '../../components/auth/BrandLogo.vue'
 import { useAuthStore } from '../../stores/auth'
+import { LOGIN_PAGES } from '../../bootstrap/session'
 
 const route = useRoute()
 const router = useRouter()
@@ -98,7 +99,11 @@ async function accept() {
       device_name: navigator.userAgent.slice(0, 100),
     })
     // Session rangée dans l'espace du compte (équipe ou livreur)
-    auth.startSession(data)
+    // Double authentification activée : le code est demandé sur la page de connexion de l'équipe
+    if (!auth.startSession(data)) {
+      router.replace(LOGIN_PAGES.admin)
+      return
+    }
     router.replace(auth.homeRoute)
   } catch (e) {
     error.value = apiErrorMessage(e)
