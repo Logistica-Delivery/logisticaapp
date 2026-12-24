@@ -6,7 +6,7 @@
     "keywords": ["laravel", "framework"],
     "license": "MIT",
     "require": {
-        "php": "^8.2",
+        "php": "^8.4",
         "anthropic-ai/sdk": "^0.56.0",
         "dompdf/dompdf": "^3.1",
         "logistica/socle": "1.12.0",
@@ -15,7 +15,7 @@
         "laravel/reverb": "^1.12",
         "laravel/sanctum": "^4.2",
         "laravel/tinker": "^2.10.1",
-        "openspout/openspout": "^5.3",
+        "openspout/openspout": "^5.16.1",
         "sentry/sentry-laravel": "^4.31",
         "spatie/laravel-permission": "^8.3"
     },
