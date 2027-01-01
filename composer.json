@@ -15,7 +15,7 @@
         "laravel/reverb": "^1.12",
         "laravel/sanctum": "^4.2",
         "laravel/tinker": "^2.10.1",
-        "openspout/openspout": "^5.16.1",
+        "openspout/openspout": "^5.21",
         "sentry/sentry-laravel": "^4.31",
         "spatie/laravel-permission": "^8.3"
     },
