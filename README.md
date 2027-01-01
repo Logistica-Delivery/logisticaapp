@@ -19,7 +19,7 @@ abonnements).
 
 ## Installation locale
 
-Prérequis : PHP 8.2+ (extensions `pdo_pgsql` et `redis` ; `pcntl` seulement pour Horizon en production), Composer, Node 22, PostgreSQL 16, Redis.
+Prérequis : PHP 8.4+ (extensions `pdo_pgsql` et `redis` ; `pcntl` seulement pour Horizon en production), Composer, Node 22, PostgreSQL 16, Redis.
 
 ```bash
 composer install

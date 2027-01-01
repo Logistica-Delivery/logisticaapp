@@ -6,7 +6,7 @@ L'application tourne dans des **conteneurs Docker** sur le serveur qui héberge 
 ```
 Internet ──► Apache (443, HTTPS) ──┬──► sites actuels (PHP 7.4)                       inchangés
                                    └──► app.logisticadelivery.com ──► 127.0.0.1:8090 ──► conteneurs :
-                                          • web (Nginx)   • app (PHP 8.3)   • horizon (files d'attente)
+                                          • web (Nginx)   • app (PHP 8.4)   • horizon (files d'attente)
                                           • reverb (temps réel)   • scheduler (tâches planifiées)
                                           • postgres (base)   • redis (cache, files)
 ```
@@ -98,7 +98,7 @@ branche de travail ──► PR vers main ──► contrôles GitHub ──► 
    commits de `main`).
 3. *Rules › Rulesets › New branch ruleset*, cible `main` **et** `production` : « Restrict deletions »,
    « Require a pull request before merging », « Require status checks to pass » (cocher *Style (Pint)*,
-   *Tests (PostgreSQL, PHP 8.3)*, *Tests (PostgreSQL, PHP 8.4)*, *Build front-end*, *Téléphone (largeur des pages)*),
+   *Tests (PostgreSQL, PHP 8.4)*, *Build front-end*, *Téléphone (largeur des pages)*),
    « Block force pushes ».
 4. Branche `production` : créée une fois à partir de `main` (*Branches › New branch*).
 
