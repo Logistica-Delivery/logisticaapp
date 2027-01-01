@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Cache;
 /**
  * Annuaire public des entreprises de livraison (jibiat.com/annuaire et Jibiat Marchand) : seules celles qui
  * l'ont choisi y figurent, avec leurs villes, leur prix de départ et leurs vrais chiffres des 90 derniers jours.
- * Contrat : schéma « directory » de habibou84/socle.
+ * Contrat : schéma « directory » de packages/socle.
  */
 class Directory
 {

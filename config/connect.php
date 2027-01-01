@@ -2,7 +2,7 @@
 
 /*
  * Connexion en un clic (autorisation de type OAuth 2 avec PKCE) et annuaire public des entreprises de livraison.
- * Contrat : habibou84/socle, contract/v1 (directory, connect-token).
+ * Contrat : packages/socle, contract/v1 (directory, connect-token).
  */
 return [
     // Applications autorisées à demander une clé au nom d'un e-commerçant

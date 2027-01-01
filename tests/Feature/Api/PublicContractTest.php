@@ -23,7 +23,7 @@ use Tests\Concerns\BuildsDeliveryWorld;
 use Tests\TestCase;
 
 /**
- * Contrat avec Jibiat Marchand (habibou84/socle, contract/v1) : les vraies réponses de l'API publique et les vrais
+ * Contrat avec Jibiat Marchand (packages/socle, contract/v1) : les vraies réponses de l'API publique et les vrais
  * webhooks envoyés respectent les schémas partagés. Un champ retiré, renommé ou d'un autre type casse ce test.
  */
 class PublicContractTest extends TestCase

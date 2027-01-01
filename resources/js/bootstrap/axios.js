@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { appLock, nativeApp, preprodBuild, preprodHeaders, setPreprodCode, siteOrigin } from '../native'
-import { currentSpace, getToken, LOGIN_PAGES, setToken } from './session'
+import { currentSpace, deviceId, getToken, LOGIN_PAGES, setToken } from './session'
 
 const http = axios.create({
   baseURL: '/api/v1',
@@ -14,6 +14,8 @@ http.interceptors.request.use((config) => {
   // Application : l'API est celle de l'entreprise choisie sur l'appareil
   if (nativeApp) config.baseURL = `${siteOrigin()}/api/v1`
   Object.assign(config.headers, preprodHeaders())
+  // Ouverture d'une session (mot de passe, code, lien) : appareil reconnu ou non
+  if (/\/(auth|invitations)\b/.test(config.url || '')) config.headers['X-Device'] = deviceId()
   const token = getToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`

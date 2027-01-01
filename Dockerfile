@@ -24,7 +24,7 @@ ENV VITE_APP_NAME=$VITE_APP_NAME VITE_REVERB_APP_KEY=$VITE_REVERB_APP_KEY VITE_R
 RUN npm run build
 
 # ── 2. PHP ───────────────────────────────────────────────────────────────────────────────────────
-FROM php:8.3-fpm-bookworm AS app
+FROM php:8.4-fpm-bookworm AS app
 
 # Extensions : PostgreSQL, Redis, images (logos, icônes), Excel (zip), Horizon (pcntl)
 RUN apt-get update \
@@ -43,6 +43,7 @@ WORKDIR /var/www/html
 
 # Dépendances PHP d'abord (couche gardée en cache tant que composer.lock ne change pas)
 COPY composer.json composer.lock ./
+COPY packages ./packages
 RUN composer install --no-dev --no-scripts --no-autoloader --no-interaction --no-progress --prefer-dist
 
 COPY . .

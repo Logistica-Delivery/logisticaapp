@@ -31,6 +31,8 @@ const routes = [
   // Une fois connecté, chacun est renvoyé vers son espace, quelle que soit la page utilisée.
   { path: '/', name: 'home', component: () => import('../views/auth/MerchantHome.vue'), meta: { guest: true } },
   { path: '/admin/connexion', name: 'login-staff', component: () => import('../views/auth/StaffLogin.vue'), meta: { guest: true } },
+  // Double authentification obligatoire pas encore activée : seule page ouverte (hors du menu de l'équipe)
+  { path: '/admin/double-authentification', name: 'two-factor-required', component: () => import('../views/auth/TwoFactorRequired.vue') },
   // Application client installée : sa connexion reste dans son espace (/marchand), sinon
   // Chrome la confond avec l'application livreur (une application couvrant « / » couvre aussi /livreur)
   { path: '/marchand/connexion', name: 'login-merchant-app', component: () => import('../views/auth/MerchantHome.vue'), meta: { guest: true } },
@@ -333,6 +335,10 @@ router.beforeEach(async (to) => {
   if (!auth.user) {
     return to.meta.guest ? true : loginFor(to)
   }
+
+  // Administrateurs, caisse, factures : la double authentification d'abord
+  if (auth.mustEnableTwoFactor) return to.name === 'two-factor-required' ? true : { name: 'two-factor-required' }
+  if (to.name === 'two-factor-required') return auth.homeRoute
 
   // Rôles autorisés : on regarde toute la chaîne de routes (layout + page)
   const roles = to.matched.map((r) => r.meta.roles).filter(Boolean).at(-1)

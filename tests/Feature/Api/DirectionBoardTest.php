@@ -188,7 +188,7 @@ class DirectionBoardTest extends TestCase
 
         $data = $this->getJson('/api/v1/stats/direction/objectives?month=2026-12')->assertOk()->json('data');
         $this->assertSame([true, 15, 31, true, 5], [$data['current'], $data['elapsed_days'], $data['days_in_month'], $data['can_edit'], $data['set']]);
-        $this->assertSame(['ecommerce', 'distribution', 'mad', 'teams'], array_column($data['groups'], 'scope'));
+        $this->assertSame(['ecommerce', 'distribution', 'mad', 'teams', 'global'], array_column($data['groups'], 'scope'));
         $rows = collect($data['groups'][0]['rows'])->keyBy('key');
         // Chiffre d'affaires : un dixième de l'objectif, loin du compte même au rythme actuel
         $this->assertSame([$fee * 10, $fee, 10, 'behind'], [$rows['revenue']['target'], $rows['revenue']['realized'], $rows['revenue']['percent'], $rows['revenue']['status']]);

@@ -28,7 +28,7 @@ Pour chaque ligne, créer une fiche dans le coffre-fort (modèle en section 4).
 
 | Service | Sert à | Ce qu'il faut ranger |
 |---|---|---|
-| **GitHub** (`habibou84/logisticaapp`, `habibou84/socle`, `habibou84/ecommerce`) | Code, contrôles, mises en ligne | Identifiant, mot de passe, codes de secours 2FA. Voir 6.1 pour transférer les dépôts à une organisation au nom de Logistica. |
+| **GitHub** (organisation `Logistica-Delivery`, dépôt `logisticaapp`) | Code, contrôles, mises en ligne | Identifiant, mot de passe, codes de secours 2FA. Voir 6.1 pour transférer les dépôts à une organisation au nom de Logistica. |
 | **Hébergeur du serveur** `45.147.98.44` | Machine qui fait tourner production et préproduction | Accès au panneau client, mot de passe root ou console de secours, facturation. |
 | **LWS** (domaine `logisticadelivery.com`) | DNS (`app`, `preprod`), renouvellement du domaine | Identifiant, mot de passe, 2FA, date d'échéance du domaine. |
 | **Cloudflare** (R2) | Copie chiffrée des sauvegardes hors du serveur | Compte, 2FA, nom du bucket, Account ID, jeton API R2 (lecture et écriture, limité au bucket). |
@@ -166,12 +166,14 @@ Le principe : **chacun a ses propres accès**, qu'on peut retirer sans changer c
 
 ### 6.1 GitHub
 
-- Recommandé : créer une **organisation GitHub au nom de Logistica** (gratuite), dont Logistica est propriétaire,
-  et y transférer `logisticaapp` (*Settings › General › Transfer ownership*). Les adresses des clones sur le
-  serveur sont redirigées par GitHub, mais il vaut mieux les mettre à jour :
-  `git -C /opt/logistica remote set-url origin https://github.com/<organisation>/logisticaapp.git`
-  (et pareil pour `/opt/logistica-preprod`, et les références à `habibou84/socle` dans `composer.json` si le socle
-  est transféré).
+- Le dépôt appartient à l'**organisation GitHub de Logistica**, `Logistica-Delivery` (transfert du 21 décembre
+  2026 depuis le compte personnel du développeur). Les anciennes adresses sont redirigées par GitHub, mais les clones
+  du serveur doivent pointer sur la nouvelle :
+  `git -C /opt/logistica remote set-url origin https://github.com/Logistica-Delivery/logisticaapp.git`
+  (et pareil pour `/opt/logistica-preprod`). Le code commun est dans `packages/socle` : aucun autre dépôt n'est
+  nécessaire pour installer Logistica.
+- Ne jamais recréer un dépôt `logisticaapp` sous l'ancien compte : cela casserait les redirections.
+- L'organisation doit avoir au moins deux propriétaires, dont un dirigeant.
 - Le développeur de remplacement est ajouté avec **son propre compte**, rôle *Write* (il ouvre des PR ; les règles de
   `main` et `production` imposent PR et contrôles verts, voir `docs/DEPLOIEMENT.md`).
 - Rôle *Admin* seulement pour la personne qui doit pouvoir fusionner vers `production` en l'absence du propriétaire.

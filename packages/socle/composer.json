@@ -1,0 +1,27 @@
+{
+    "name": "logistica/socle",
+    "description": "Briques communes de Logistica (montants, téléphones, SMS, signature des webhooks, lieux, contrat de l'API publique), reprises de habibou84/socle (version 18421fc du 20 novembre 2026).",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.2",
+        "illuminate/contracts": "^12.0",
+        "illuminate/support": "^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Jibiat\\Socle\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Jibiat\\Socle\\SocleServiceProvider"
+            ]
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "version": "1.12.0"
+}

@@ -2,6 +2,7 @@
 
 use App\Models\CourierLocation;
 use App\Models\IdempotencyKey;
+use App\Models\SecurityEvent;
 use App\Models\WebhookDelivery;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -39,7 +40,7 @@ Schedule::command('whatsapp:tokens')->dailyAt('08:15')->withoutOverlapping();
 Schedule::command('whatsapp:templates')->dailyAt('04:20')->withoutOverlapping();
 // WhatsApp des alertes (QR code) : session relancée si besoin, administrateurs prévenus d'une déconnexion
 Schedule::command('whatsapp-qr:watch')->everyFiveMinutes()->withoutOverlapping();
-Schedule::command('model:prune', ['--model' => [IdempotencyKey::class, WebhookDelivery::class, CourierLocation::class]])->daily();
+Schedule::command('model:prune', ['--model' => [IdempotencyKey::class, WebhookDelivery::class, CourierLocation::class, SecurityEvent::class]])->daily();
 // Cloche : anciennes notifications supprimées chaque nuit
 Schedule::command('notifications:prune')->dailyAt('03:40')->withoutOverlapping();
 Schedule::command('field-reports:remind')->everyMinute()->withoutOverlapping();

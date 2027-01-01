@@ -51,6 +51,9 @@ class UserResource extends JsonResource
             'status' => $this->status,
             // Compte supprimé avec un historique : anonymisé, gardé pour les courses et l'argent
             'archived_at' => $this->archived_at,
+            // Double authentification : activée, et obligatoire pour ce compte (administrateur, caisse, factures)
+            'two_factor_enabled' => $this->resource->hasTwoFactor(),
+            'two_factor_required' => $this->resource->requiresTwoFactor(),
             'last_login_at' => $this->last_login_at,
             'company' => CompanyResource::make($this->whenLoaded('company')),
             'merchant_id' => $this->merchant_id,

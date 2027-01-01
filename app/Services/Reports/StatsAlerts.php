@@ -22,6 +22,8 @@ use App\Models\Merchant;
 use App\Models\Order;
 use App\Models\OrderEvent;
 use App\Models\User;
+use App\Models\Vehicle;
+use App\Models\VehicleLog;
 use App\Models\Zone;
 use App\Notifications\StatsAlertRaised;
 use App\Services\Messaging\Messenger;
@@ -40,6 +42,14 @@ use Illuminate\Support\Facades\Notification;
  */
 class StatsAlerts
 {
+    /** Livreur en baisse (direction) : réussite minimale et recul toléré, en points, sur 14 jours */
+    private const COURIER_FLOOR = 80;
+
+    private const COURIER_DROP = 10;
+
+    /** Parc (direction) : véhicules disponibles sur 7 jours, en % */
+    private const FLEET_FLOOR = 95;
+
     public function __construct(private readonly StatsSettings $settings, private readonly Messenger $messenger) {}
 
     /** Toutes les entreprises actives : alertes envoyées */
@@ -89,13 +99,14 @@ class StatsAlerts
     }
 
     /**
+     * @param  array<string, array<string, mixed>>|null  $cfg  réglages à appliquer (par défaut : ceux de l'entreprise)
      * @return list<array{event: string, key: string, title: string, body: string, href: string}>
      */
-    public function detect(Company $company, ?CarbonImmutable $now = null): array
+    public function detect(Company $company, ?CarbonImmutable $now = null, ?array $cfg = null): array
     {
         $tz = $company->timezone ?: (string) config('app.timezone', 'UTC');
         $now ??= CarbonImmutable::now($tz);
-        $cfg = $this->settings->alertEvents($company);
+        $cfg ??= $this->settings->alertEvents($company);
         $min = (int) $this->settings->for($company)['alerts']['min_volume'];
         $weekStart = $now->startOfDay()->subDays(7);
         $prevStart = $weekStart->subDays(7);
@@ -163,6 +174,98 @@ class StatsAlerts
         }
 
         return [...$out, ...$this->business($company, $now, $cfg)];
+    }
+
+    /**
+     * Alertes lues par Logistica Direction : toutes, même éteintes dans Logistica (chaque dirigeant choisit les siennes
+     * là-bas), avec les seuils réglés ici. S'y ajoutent le livreur en baisse, qui remplace « échecs en hausse », et le
+     * parc trop immobilisé.
+     *
+     * @return list<array{event: string, key: string, title: string, body: string, href: string}>
+     */
+    public function forDirection(Company $company, ?CarbonImmutable $now = null): array
+    {
+        $now ??= CarbonImmutable::now($company->timezone ?: (string) config('app.timezone', 'UTC'));
+        $cfg = array_map(fn (array $e) => [...$e, 'active' => true], $this->settings->alertEvents($company));
+        $alerts = collect($this->detect($company, $now, $cfg));
+        $doubled = $alerts->where('event', 'courier_failures')->keyBy('key');
+
+        return [
+            ...$this->couriersDown($company, $now, $doubled->all()),
+            ...$alerts->where('event', '!=', 'courier_failures')->values()->all(),
+            ...$this->fleetDown($company, $now),
+        ];
+    }
+
+    /**
+     * Livreurs en baisse : réussite sous le seuil ou en recul sur 14 jours, ou échecs doublés sur 7 jours. Une seule
+     * alerte par livreur, avec toutes ses raisons. Même réussite que l'écran des équipes (livrées sur livrées et échecs).
+     *
+     * @param  array<string, array{event: string, key: string, title: string, body: string, href: string}>  $doubled
+     * @return list<array{event: string, key: string, title: string, body: string, href: string}>
+     */
+    private function couriersDown(Company $company, CarbonImmutable $now, array $doubled): array
+    {
+        $min = (int) $this->settings->for($company)['alerts']['min_volume'];
+        $start = $now->startOfDay()->subDays(14);
+        $rates = function (CarbonImmutable $from, CarbonImmutable $to) use ($company) {
+            $ok = Order::withoutGlobalScopes()->where('company_id', $company->id)->where('status', OrderStatus::Delivered->value)
+                ->whereNotNull('delivery_courier_id')->where('delivered_at', '>=', $from->utc())->where('delivered_at', '<', $to->utc())
+                ->selectRaw('delivery_courier_id, COUNT(*) AS n')->groupBy('delivery_courier_id')->pluck('n', 'delivery_courier_id');
+            $ko = OrderEvent::query()
+                ->whereIn('order_events.order_id', Order::withoutGlobalScopes()->where('company_id', $company->id)->select('id'))
+                ->where('type', OrderEventType::Incident->value)->where('from_status', OrderStatus::OutForDelivery->value)
+                ->whereIn('to_status', [OrderStatus::DeliveryFailed->value, OrderStatus::Rescheduled->value])
+                ->where('order_events.created_at', '>=', $from->utc())->where('order_events.created_at', '<', $to->utc())
+                ->with(['order' => fn ($q) => $q->withoutGlobalScopes()->select(['id', 'delivery_courier_id']), 'assignment:id,courier_id'])
+                ->get(['id', 'order_id', 'assignment_id'])
+                ->groupBy(fn ($e) => $e->assignment?->courier_id ?? $e->order?->delivery_courier_id)->map->count();
+
+            return $ok->keys()->merge($ko->keys())->unique()->filter()->mapWithKeys(function ($id) use ($ok, $ko) {
+                $total = (int) ($ok[$id] ?? 0) + (int) ($ko[$id] ?? 0);
+
+                return [$id => ['total' => $total, 'rate' => (int) round((int) ($ok[$id] ?? 0) / $total * 100)]];
+            });
+        };
+        $recent = $rates($start, $now);
+        $before = $rates($start->subDays(14), $start);
+        $names = Courier::withoutGlobalScopes()->whereIn('id', $recent->keys())->with('user:id,name')->get()->mapWithKeys(fn ($c) => [$c->id => $c->user?->name]);
+
+        $out = [];
+        foreach ($recent as $id => $r) {
+            $prev = $before[$id] ?? null;
+            $enough = $r['total'] >= $min;
+            $drop = $enough && $prev && $prev['total'] >= $min ? $prev['rate'] - $r['rate'] : 0;
+            $reasons = array_values(array_filter([
+                $enough && $r['rate'] < self::COURIER_FLOOR ? "réussite de {$r['rate']} % sur 14 jours (seuil ".self::COURIER_FLOOR.' %)' : null,
+                $drop >= self::COURIER_DROP ? "réussite en recul de {$drop} points en 14 jours ({$prev['rate']} % puis {$r['rate']} %)" : null,
+                isset($doubled["courier:{$id}"]) ? 'échecs au moins doublés en une semaine' : null,
+            ]));
+            if ($reasons !== []) {
+                $name = $names[$id] ?? 'Un livreur';
+                $out[] = $this->alert('courier_drop', "courier:{$id}", "Livreur en baisse : {$name}", "{$name} : ".implode(' ; ', $reasons), '/admin/statistiques?vue=teams');
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return list<array{event: string, key: string, title: string, body: string, href: string}> */
+    private function fleetDown(Company $company, CarbonImmutable $now): array
+    {
+        $vehicles = Vehicle::forCompany($company->id)->where('status', '!=', 'sold')->pluck('id');
+        if ($vehicles->isEmpty()) {
+            return [];
+        }
+        // Les sept derniers jours terminés ; un véhicule ne peut pas être arrêté plus que la période
+        $days = 7;
+        $stopped = VehicleLog::forCompany($company->id)->whereIn('vehicle_id', $vehicles)
+            ->whereDate('done_on', '>=', $now->subDays($days)->toDateString())->whereDate('done_on', '<', $now->toDateString())
+            ->selectRaw('vehicle_id, SUM(immobilized_days) AS n')->groupBy('vehicle_id')->pluck('n')->sum(fn ($n) => min((int) $n, $days));
+        $rate = round(100 - $stopped / ($vehicles->count() * $days) * 100, 1);
+
+        return $rate < self::FLEET_FLOOR ? [$this->alert('fleet_low', 'fleet', 'Véhicules immobilisés',
+            'véhicules disponibles à '.str_replace('.', ',', (string) $rate).' % sur 7 jours (seuil '.self::FLEET_FLOOR." %, {$stopped} jour(s) d'arrêt pour {$vehicles->count()} véhicules)", '/admin/vehicules')] : [];
     }
 
     /**

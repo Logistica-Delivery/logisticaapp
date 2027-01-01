@@ -64,6 +64,6 @@ class InvitationController extends Controller
         $user->tokens()->delete();
         UserAccountEvent::record($user, $user, UserAccountEvent::INVITATION_USED);
 
-        return response()->json(AuthController::session($user, $data['device_name'] ?? 'invitation'));
+        return response()->json(AuthController::open($user, $data['device_name'] ?? 'invitation'));
     }
 }

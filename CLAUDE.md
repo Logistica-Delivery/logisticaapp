@@ -4,7 +4,9 @@ Application de livraison pour **une seule entreprise** (Laravel 12, Vue 3, PWA, 
 (`habibou84/deliverynew`) sans la partie plateforme : ni super administrateur, ni abonnements, ni sous-domaines.
 Elle est servie à `https://app.logisticadelivery.com` (Docker derrière Apache, voir `docs/DEPLOIEMENT.md`).
 Aucun contrat avec Jibiat Marchand (`habibou84/ecommerce`) : les évolutions ne tiennent pas compte de cette application.
-Le code commun (argent, téléphones, webhooks) vient de la bibliothèque `habibou84/socle`.
+Dépôt : `Logistica-Delivery/logisticaapp` (organisation GitHub de Logistica).
+Le code commun (argent, téléphones, SMS, webhooks, lieux, contrat de l'API publique) est dans `packages/socle`
+(paquet local `logistica/socle`, repris de `habibou84/socle` le 21 décembre 2026) : Logistica ne dépend d'aucun dépôt extérieur.
 
 ## Langue
 Toujours répondre en français. Textes de l'interface, messages, commits et PR en français.

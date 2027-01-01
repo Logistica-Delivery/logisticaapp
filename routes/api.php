@@ -1,10 +1,12 @@
 <?php
 
+use App\Enums\Activity;
 use App\Enums\ApiScope;
 use App\Http\Controllers\Api\Connect\ConnectController;
 use App\Http\Controllers\Api\Connect\PublicConnectController;
 use App\Http\Controllers\Api\CourierAppUploadController;
 use App\Http\Controllers\Api\CspReportController;
+use App\Http\Controllers\Api\DirectionApiController;
 use App\Http\Controllers\Api\PublicV1\PublicAccountController;
 use App\Http\Controllers\Api\PublicV1\PublicApiController;
 use App\Http\Controllers\Api\V1\AlertWhatsAppController;
@@ -98,6 +100,7 @@ use App\Http\Controllers\Api\V1\StockMovementController;
 use App\Http\Controllers\Api\V1\StorageContractController;
 use App\Http\Controllers\Api\V1\SupplyController;
 use App\Http\Controllers\Api\V1\TrackingController;
+use App\Http\Controllers\Api\V1\TwoFactorController;
 use App\Http\Controllers\Api\V1\UserController;
 use App\Http\Controllers\Api\V1\VehicleController;
 use App\Http\Controllers\Api\V1\VerificationController;
@@ -120,6 +123,37 @@ Route::post('legacy-import', [LegacyImportController::class, 'receive'])->middle
 
 // Application Android des livreurs : APK envoyé par GitHub après compilation (clé d'envoi)
 Route::post('internal/courier-app', [CourierAppUploadController::class, 'store'])->middleware('throttle:10,1')->name('courier-app.upload');
+
+// API de direction, lue par Logistica Direction (clé ld_…) : lecture seule, sauf les objectifs. Voir docs/API-DIRECTION.md
+Route::prefix('direction/v1')->name('direction.')->middleware('throttle:direction-api')->controller(DirectionApiController::class)->group(function () {
+    Route::middleware('direction.key')->group(function () {
+        Route::get('me', 'me')->name('me');
+        Route::get('overview', 'overview')->name('overview');
+        Route::get('forecast', 'forecast')->name('forecast');
+        Route::get('simulator', 'simulator')->name('simulator');
+        Route::get('activities/{activity}', 'activity')->whereIn('activity', Activity::values())->name('activity');
+        Route::get('teams', 'teams')->name('teams');
+        Route::get('objectives', 'objectives')->name('objectives');
+        Route::get('alerts', 'alerts')->name('alerts');
+        Route::get('security', 'security')->name('security');
+        // Argent
+        Route::get('finances', 'finances')->name('finances');
+        Route::get('profitability', 'profitability')->name('profitability');
+        Route::get('performance', 'performance')->name('performance');
+        Route::get('fixed-costs', 'fixedCosts')->name('fixed-costs');
+        // Gouvernance
+        Route::get('governance/overview', 'activityOverview')->name('governance.overview');
+        Route::get('governance/deliveries', 'deliveries')->name('governance.deliveries');
+        Route::get('governance/quality', 'quality')->name('governance.quality');
+        Route::get('governance/zones', 'zones')->name('governance.zones');
+        Route::get('governance/merchants', 'merchants')->name('governance.merchants');
+        Route::get('governance/clients', 'clients')->name('governance.clients');
+        Route::get('governance/vehicles', 'vehicles')->name('governance.vehicles');
+        Route::get('governance/field-events', 'fieldEvents')->name('governance.field-events');
+    });
+    // Seule écriture, pour les clés créées avec ce droit
+    Route::put('objectives', 'saveObjectives')->middleware('direction.key:objectives')->name('objectives.update');
+});
 
 // API publique des marchands (clé API, quota par clé) : contrat documenté dans public/docs/openapi.yaml
 Route::prefix('public/v1')->name('public.')->middleware(['api.key', 'throttle:public-api'])->controller(PublicApiController::class)->group(function () {
@@ -160,7 +194,7 @@ Route::prefix('public/v1')->name('public.')->middleware(['api.key', 'throttle:pu
 });
 
 // Annuaire des entreprises de livraison (adresse de la plateforme) et connexion en un clic d'une application
-// au compte d'un e-commerçant (adresse de l'entreprise) ; contrat : directory et connect-token (habibou84/socle)
+// au compte d'un e-commerçant (adresse de l'entreprise) ; contrat : directory et connect-token (packages/socle)
 Route::get('public/directory', [PublicConnectController::class, 'directory'])->middleware('throttle:60,1')->name('public.directory');
 Route::prefix('public/connect')->name('public.connect.')->controller(PublicConnectController::class)->group(function () {
     Route::get('client', 'client')->middleware('throttle:60,1')->name('client');
@@ -176,6 +210,10 @@ Route::prefix('v1')->name('v1.')->group(function () {
     Route::post('auth/login', [AuthController::class, 'login'])
         ->middleware('throttle:login')
         ->name('auth.login');
+    // Connexion, deuxième étape : code de l'application d'authentification ou code de secours
+    Route::post('auth/two-factor/verify', [TwoFactorController::class, 'verify'])
+        ->middleware('throttle:10,1')
+        ->name('auth.two-factor.verify');
 
     // Inscription des e-commerçants et mot de passe oublié : numéro vérifié par WhatsApp ou SMS
     Route::get('signup', [SignupController::class, 'options'])->name('signup.options');
@@ -222,12 +260,20 @@ Route::prefix('v1')->name('v1.')->group(function () {
     Route::get('reschedule/{token}', [PublicRescheduleController::class, 'show'])->middleware('throttle:30,1')->name('reschedule.show');
     Route::post('reschedule/{token}', [PublicRescheduleController::class, 'store'])->middleware('throttle:10,1')->name('reschedule.store');
 
-    Route::middleware(['auth:sanctum', 'active', 'throttle:tenant'])->group(function () {
+    Route::middleware(['auth:sanctum', 'active', 'two-factor', 'throttle:tenant'])->group(function () {
         // Étiquettes imprimées (date, nombre d'impressions)
         Route::post('orders/labels/printed', [LabelController::class, 'printed'])->middleware('throttle:60,1')->name('orders.labels.printed');
         Route::get('auth/me', [AuthController::class, 'me'])->name('auth.me');
         Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
         Route::put('auth/password', [PasswordController::class, 'update'])->middleware('throttle:10,1')->name('auth.password');
+        // Double authentification de la personne connectée (Mon compte › Sécurité)
+        Route::prefix('auth/two-factor')->name('auth.two-factor.')->controller(TwoFactorController::class)->group(function () {
+            Route::get('/', 'show')->name('show');
+            Route::post('setup', 'setup')->middleware('throttle:10,1')->name('setup');
+            Route::post('confirm', 'confirm')->middleware('throttle:10,1')->name('confirm');
+            Route::post('recovery-codes', 'recoveryCodes')->middleware('throttle:10,1')->name('recovery-codes');
+            Route::delete('/', 'destroy')->middleware('throttle:10,1')->name('destroy');
+        });
         Route::post('company/logo', [BrandingController::class, 'upload'])->name('company.logo.store');
         Route::delete('company/logo', [BrandingController::class, 'destroy'])->name('company.logo.destroy');
         // Apparence des espaces : couleurs, noms et icônes des applications
@@ -253,14 +299,15 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('module', 'module')->name('module');
         });
         Route::get('roles', [RoleController::class, 'index'])->name('roles.index');
-        Route::post('roles', [RoleController::class, 'store'])->name('roles.store');
-        Route::put('roles/{role}', [RoleController::class, 'update'])->name('roles.update');
-        Route::delete('roles/{role}', [RoleController::class, 'destroy'])->name('roles.destroy');
+        Route::post('roles', [RoleController::class, 'store'])->middleware('sensitive')->name('roles.store');
+        Route::put('roles/{role}', [RoleController::class, 'update'])->middleware('sensitive')->name('roles.update');
+        Route::delete('roles/{role}', [RoleController::class, 'destroy'])->middleware('sensitive')->name('roles.destroy');
         Route::apiResource('companies', CompanyController::class)->only(['show', 'update']);
         Route::get('users/{user}/access', [UserController::class, 'access'])->name('users.access');
         // Page Utilisateurs : compteurs, déconnexion de tous les appareils, historique, lien de connexion WhatsApp
         Route::get('users/summary', [UserController::class, 'summary'])->name('users.summary');
         Route::post('users/{user}/logout', [UserController::class, 'logout'])->name('users.logout');
+        Route::post('users/{user}/two-factor/reset', [TwoFactorController::class, 'reset'])->name('users.two-factor.reset');
         Route::get('users/{user}/history', [UserController::class, 'history'])->name('users.history');
         // Suppression d'un compte : aperçu (définitive ou archivage, ce qui l'empêche) avant DELETE users/{user}
         Route::get('users/{user}/removal', [UserController::class, 'removal'])->name('users.removal');
@@ -302,7 +349,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
         // Grilles de tarifs (la liste sert aussi à rattacher un client à sa grille)
         Route::get('pricing-grids', [PricingGridController::class, 'index'])->name('pricing-grids.index');
-        Route::middleware('can:pricing.manage')->group(function () {
+        Route::middleware(['can:pricing.manage', 'sensitive'])->group(function () {
             Route::apiResource('pricing-grids', PricingGridController::class)->except('index');
             Route::put('pricing-grids/{pricing_grid}/rules', [PricingGridController::class, 'syncRules'])->name('pricing-grids.rules');
             Route::put('pricing-grids/{pricing_grid}/surcharges', [PricingGridController::class, 'syncSurcharges'])->name('pricing-grids.surcharges');
@@ -684,9 +731,9 @@ Route::prefix('v1')->name('v1.')->group(function () {
         // Tous les contrats (Distribution › Contrats)
         Route::get('billing-plans', [BillingPlanController::class, 'all'])->name('billing-plans.index');
         Route::get('merchants/{merchant}/billing-plans', [BillingPlanController::class, 'index'])->name('merchants.billing-plans.index');
-        Route::post('merchants/{merchant}/billing-plans', [BillingPlanController::class, 'store'])->name('merchants.billing-plans.store');
-        Route::patch('billing-plans/{billingPlan}', [BillingPlanController::class, 'update'])->name('billing-plans.update');
-        Route::delete('billing-plans/{billingPlan}', [BillingPlanController::class, 'destroy'])->name('billing-plans.destroy');
+        Route::post('merchants/{merchant}/billing-plans', [BillingPlanController::class, 'store'])->middleware('sensitive')->name('merchants.billing-plans.store');
+        Route::patch('billing-plans/{billingPlan}', [BillingPlanController::class, 'update'])->middleware('sensitive')->name('billing-plans.update');
+        Route::delete('billing-plans/{billingPlan}', [BillingPlanController::class, 'destroy'])->middleware('sensitive')->name('billing-plans.destroy');
         // Papiers des contrats (contrat signé, avenant…) : distribution et MAD, stockage, location de véhicule
         Route::controller(ContractDocumentController::class)->group(function () {
             Route::get('contracts/{type}/{id}/documents', 'index')->whereIn('type', ['billing_plan', 'storage', 'lease'])->whereNumber('id')->name('contracts.documents.index');
@@ -707,7 +754,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::put('merchant/routines/{routine}', 'updateMine')->name('merchant.routines.update');
             Route::delete('merchant/routines/{routine}', 'destroyMine')->name('merchant.routines.destroy');
         });
-        Route::controller(ClientRateController::class)->group(function () {
+        Route::controller(ClientRateController::class)->middleware('sensitive')->group(function () {
             Route::get('client-rates/clients', 'clients')->name('client-rates.clients');
             Route::get('distribution-rates', 'distribution')->name('distribution-rates.index');
             Route::put('distribution-rates', 'updateDistribution')->name('distribution-rates.update');

@@ -1,13 +1,17 @@
 <?php
 
 use App\Http\Middleware\AuthenticateApiKey;
+use App\Http\Middleware\AuthenticateDirectionKey;
 use App\Http\Middleware\EnsureActivity;
 use App\Http\Middleware\EnsureApiScope;
 use App\Http\Middleware\EnsureIdempotency;
+use App\Http\Middleware\EnsureTwoFactorEnabled;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Http\Middleware\LogSensitiveChange;
 use App\Http\Middleware\PreprodGate;
 use App\Http\Middleware\PreventIndexing;
 use App\Http\Middleware\SecurityHeaders;
+use App\Http\Middleware\TrustProxies;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -38,15 +42,19 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // Préproduction : fermée au public par un code d'accès, jamais indexée
         $middleware->prepend(PreprodGate::class);
+        $middleware->replace(Illuminate\Http\Middleware\TrustProxies::class, TrustProxies::class);
         $middleware->append(PreventIndexing::class);
         $middleware->append(SecurityHeaders::class);
         $middleware->encryptCookies(except: [PreprodGate::COOKIE]);
         $middleware->alias([
             'active' => EnsureUserIsActive::class,
+            'two-factor' => EnsureTwoFactorEnabled::class,
             'activity' => EnsureActivity::class,
             'api.key' => AuthenticateApiKey::class,
+            'direction.key' => AuthenticateDirectionKey::class,
             'api.scope' => EnsureApiScope::class,
             'idempotent' => EnsureIdempotency::class,
+            'sensitive' => LogSensitiveChange::class,
             'role' => RoleMiddleware::class,
             'permission' => PermissionMiddleware::class,
         ]);

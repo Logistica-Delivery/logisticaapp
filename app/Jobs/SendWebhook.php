@@ -16,7 +16,7 @@ use Throwable;
 
 /**
  * Envoie un webhook signé : en-tête X-Webhook-Signature = sha256=HMAC-SHA256(secret, "<timestamp>.<corps>"), calculé
- * par le paquet commun habibou84/socle (vérifié avec le même code par Jibiat Marchand).
+ * par le paquet local packages/socle (vérifié avec le même code par Jibiat Marchand).
  * En cas d'échec (pas de réponse 2xx), nouvelle tentative après 1 min, 5 min, 30 min, 2 h puis 6 h.
  */
 class SendWebhook implements ShouldQueue

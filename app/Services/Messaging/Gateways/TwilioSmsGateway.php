@@ -7,7 +7,7 @@ use Jibiat\Socle\Sms\SmsException;
 use Jibiat\Socle\Sms\TwilioSmsGateway as SocleTwilio;
 
 /**
- * Envoi par Twilio, assuré par le paquet commun habibou84/socle ; les erreurs deviennent des MessagingException
+ * Envoi par Twilio, assuré par le paquet local packages/socle ; les erreurs deviennent des MessagingException
  * (réessayables si la panne est passagère).
  */
 class TwilioSmsGateway implements SmsGateway

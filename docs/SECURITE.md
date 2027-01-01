@@ -60,6 +60,31 @@ correction a son test. À rejouer chaque trimestre (voir `docs/MAINTENANCE.md`).
 | Basse | Deux contrôles d'argent hors verrou (annulation de versement, paie gardée sur l'encaissé). | Contrôles faits sous verrou en base. |
 | Basse | Pièces jointes internes lisibles par l'e-commerçant ; historique interne visible du livreur ; photos de produits par numéro. | Pièce jointe d'une étape interne refusée ; le livreur voit l'historique partagé et ses propres notes ; photo d'un produit non publié seulement avec le lien de l'application. |
 
+## Double authentification (décembre 2026)
+
+Demandée par la fiche de poste du chargé des systèmes d'information (« double authentification sur les comptes
+sensibles »).
+
+- **Qui** : obligatoire pour les administrateurs et pour tout compte de l'équipe qui a « Caisse : encaisser et
+  reverser » (`finance.manage`) ou « Factures : calculer, émettre, encaisser » (`invoices.manage`) ; facultative pour
+  le reste de l'équipe ; pas proposée aux livreurs, mécaniciens ni clients.
+- **Moyen** : application d'authentification (TOTP, RFC 6238 : 6 chiffres, 30 s, un pas de tolérance), activée dans
+  **Mon compte › Double authentification** (mot de passe redemandé, QR code, premier code), et **10 codes de secours**
+  à usage unique, montrés une seule fois (copier, imprimer, à ranger dans le coffre de la direction). Pas de code par
+  WhatsApp ni SMS (carte SIM dupliquée).
+- **Connexion** : le mot de passe juste ne donne plus le jeton mais un défi de 5 minutes (`two_factor: true`,
+  `challenge`), complété par `POST /auth/two-factor/verify` (code ou code de secours). 5 codes faux : défi épuisé,
+  retour au mot de passe. Un code déjà accepté est refusé (`users.two_factor_last_step`). Le lien de connexion
+  (invitation) et le mot de passe oublié passent par le même défi.
+- **Obligation** : tant qu'un compte concerné ne l'a pas activée, l'API lui répond `403` (`code:
+  two_factor_setup_required`) sauf profil, mot de passe, déconnexion et activation ; l'application l'envoie sur
+  `/admin/double-authentification`. Interrupteur : `TWO_FACTOR_ENFORCE` (vrai par défaut, faux dans les tests).
+- **Stockage** : secret chiffré (`encrypted`, clé `APP_KEY`), codes de secours gardés par leur empreinte SHA-256.
+- **Téléphone perdu** : un code de secours ; sinon un autre administrateur, **Utilisateurs › ⋯ › Réinitialiser la double
+  authentification** (sessions fermées) ; dernier recours sur le serveur :
+  `docker compose exec -u www-data app php artisan user:two-factor-reset <téléphone ou e-mail>`.
+- **Historique du compte** : activation, désactivation, réinitialisation, nouveaux codes, connexion par code de secours.
+
 ## Vérifié et sain
 
 Isolement entre entreprises (scope global, jeton lié à l'adresse de l'entreprise), isolement entre clients d'une
@@ -69,7 +94,7 @@ pages publiques (suivi, avis, boutique), secrets chiffrés ou hachés en base, `
 
 ## Reste à faire (à décider)
 
-1. **Double authentification des administrateurs** (code par application d'authentification ou par WhatsApp).
+1. ~~Double authentification des administrateurs~~ : faite, voir « Double authentification » plus haut.
 2. **Politique de sécurité du contenu (CSP)** : à mettre d'abord en mode « rapport seulement », puis à imposer.
 3. **Rejeu des événements du service WhatsApp** : ajouter un horodatage signé (risque faible, le service est local).
 4. **Liste des appareils connectés** (« Déconnecter de tous ses appareils » existe déjà dans la page Utilisateurs).

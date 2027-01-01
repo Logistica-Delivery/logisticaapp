@@ -6,16 +6,16 @@
     "keywords": ["laravel", "framework"],
     "license": "MIT",
     "require": {
-        "php": "^8.2",
+        "php": "^8.4",
         "anthropic-ai/sdk": "^0.56.0",
         "dompdf/dompdf": "^3.1",
-        "habibou84/socle": "dev-main#18421fc as 1.12.x-dev",
+        "logistica/socle": "1.12.0",
         "laravel/framework": "^12.0",
         "laravel/horizon": "^5.50",
         "laravel/reverb": "^1.12",
         "laravel/sanctum": "^4.2",
         "laravel/tinker": "^2.10.1",
-        "openspout/openspout": "^5.3",
+        "openspout/openspout": "^5.21",
         "sentry/sentry-laravel": "^4.31",
         "spatie/laravel-permission": "^8.3"
     },
@@ -98,8 +98,11 @@
     "prefer-stable": true,
     "repositories": {
         "socle": {
-            "type": "vcs",
-            "url": "https://github.com/habibou84/socle"
+            "type": "path",
+            "url": "packages/socle",
+            "options": {
+                "symlink": false
+            }
         }
     }
 }

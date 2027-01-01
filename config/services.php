@@ -40,6 +40,11 @@ return [
         'rate_limit' => env('PUBLIC_API_RATE_LIMIT', 120),
     ],
 
+    // API de direction (Logistica Direction) : requêtes par minute et par clé
+    'direction_api' => [
+        'rate_limit' => env('DIRECTION_API_RATE_LIMIT', 60),
+    ],
+
     // Notifications push (Web Push, VAPID) : clés générées par « php artisan webpush:vapid »
     'webpush' => [
         'public_key' => env('VAPID_PUBLIC_KEY'),

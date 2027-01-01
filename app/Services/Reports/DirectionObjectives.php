@@ -7,7 +7,8 @@ use App\Models\Company;
 use Carbon\CarbonImmutable;
 
 /**
- * Statistiques › Objectifs : les objectifs du mois, par activité et pour les équipes, comparés au réalisé.
+ * Statistiques › Objectifs : les objectifs du mois, par activité, pour les équipes et pour toute l'entreprise,
+ * comparés au réalisé.
  *
  * Les objectifs valent pour chaque mois jusqu'à ce qu'on les change. Mois en cours : le réalisé à ce jour et, pour
  * ce qui se cumule (chiffre d'affaires, marge, courses livrées), l'estimation de fin de mois au rythme actuel ; c'est
@@ -40,17 +41,20 @@ class DirectionObjectives
         $scale = fn (int|float|null $v) => $current && $v !== null ? (int) round($v * $from->daysInMonth / $today->day) : null;
 
         $groups = [];
+        $revenue = 0;
         foreach ($activities as $activity) {
             $a = $activity->value;
             $totals = $this->profitability->build($company, $from, $to, $a)['totals'];
             $quality = $this->board->qualityOf($company, $activity, $from, $to, $activity === Activity::Ecommerce ? [] : $this->quality->build($company, $from, $to, $a));
-            $realized = ['revenue' => $totals['revenue_by_activity'][$a], 'margin' => $totals['margin'], 'delivered' => $totals['delivered'], 'quality' => $quality['rate']];
+            $realized = ['revenue' => $totals['revenue_by_activity'][$a], 'margin' => $totals['margin'], 'delivered' => $totals['delivered'], 'quality' => $quality['rate'],
+                'margin_per_delivery' => $totals['delivered'] > 0 ? (int) round($totals['margin'] / $totals['delivered']) : null];
+            $revenue += $realized['revenue'];
 
             $groups[] = [
                 'scope' => $a,
                 'label' => $activity->label(),
-                'rows' => collect(StatsSettings::OBJECTIVES['activity'])->map(fn (array $metric, string $key) => $this->row(
-                    $key, $key === 'quality' ? $quality['label'] : $metric['label'], $metric, $targets[$a][$key], $realized[$key], $key === 'quality' ? null : $scale($realized[$key]), $current,
+                'rows' => collect(StatsSettings::objectiveMetrics($a))->map(fn (array $metric, string $key) => $this->row(
+                    $key, $key === 'quality' ? $quality['label'] : $metric['label'], $metric, $targets[$a][$key], $realized[$key], in_array($key, ['quality', 'margin_per_delivery'], true) ? null : $scale($realized[$key]), $current,
                 ))->values()->all(),
             ];
         }
@@ -63,6 +67,19 @@ class DirectionObjectives
                 $key, $metric['label'], $metric, $targets['teams'][$key], $kpis[$key], null, $current,
             ))->values()->all(),
         ];
+
+        // Toute l'entreprise : seulement pour qui voit toutes les activités. Mêmes règles que la vue d'ensemble de
+        // direction (la marge compte aussi les coûts qu'on ne rattache à aucune activité)
+        if (count($activities) === count(Activity::cases())) {
+            $realized = ['revenue' => $revenue, 'margin' => $this->profitability->build($company, $from, $to)['totals']['margin']];
+            $groups[] = [
+                'scope' => 'global',
+                'label' => 'Toute l\'entreprise',
+                'rows' => collect(StatsSettings::objectiveMetrics('global'))->map(fn (array $metric, string $key) => $this->row(
+                    $key, $metric['label'], $metric, $targets['global'][$key], $realized[$key], $scale($realized[$key]), $current,
+                ))->values()->all(),
+            ];
+        }
 
         return [
             'month' => $from->format('Y-m'),

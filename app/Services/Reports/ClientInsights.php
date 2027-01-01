@@ -2,6 +2,7 @@
 
 namespace App\Services\Reports;
 
+use App\Enums\Activity;
 use App\Enums\ClientInvoiceStatus;
 use App\Enums\MerchantStatus;
 use App\Models\ClientInvoice;
@@ -117,6 +118,46 @@ class ClientInsights
             'top_share' => $rows->first()['share'] ?? null,
             'top3_share' => $total ? round($rows->take(3)->sum('revenue') / $total * 100, 1) : null,
             'rows' => $rows->take(50)->all(),
+        ];
+    }
+
+    /**
+     * Factures en retard de plus de N jours : total par activité, et clients (activité, montant, échéance la plus
+     * ancienne), du plus gros retard au plus petit.
+     *
+     * @return array{days: int, total: int, by_activity: array<string, int>, clients: list<array<string, mixed>>}
+     */
+    public function overdue(Company $company, CarbonImmutable $now, int $days = 30): array
+    {
+        $rows = [];
+        $byActivity = array_fill_keys(Activity::values(), 0);
+        $invoices = ClientInvoice::withoutGlobalScopes()->where('company_id', $company->id)
+            ->where('status', ClientInvoiceStatus::Issued->value)->whereNotNull('due_at')
+            ->with('merchant:id,business_name')->get();
+        foreach ($invoices as $i) {
+            $late = (int) $i->due_at->startOfDay()->diffInDays($now->startOfDay(), false);
+            $balance = $i->balance();
+            if ($late <= $days || $balance <= 0) {
+                continue;
+            }
+            $activity = $i->activity->value;
+            $byActivity[$activity] += $balance;
+            $key = "{$activity}:{$i->merchant_id}";
+            $rows[$key] ??= ['id' => $i->merchant_id, 'name' => $i->merchant?->business_name, 'activity' => $activity, 'activity_label' => $i->activity->label(),
+                'amount' => 0, 'invoices' => 0, 'oldest_due_on' => null, 'days_late' => 0];
+            $rows[$key]['amount'] += $balance;
+            $rows[$key]['invoices']++;
+            if ($late > $rows[$key]['days_late']) {
+                $rows[$key]['days_late'] = $late;
+                $rows[$key]['oldest_due_on'] = $i->due_at->toDateString();
+            }
+        }
+
+        return [
+            'days' => $days,
+            'total' => array_sum($byActivity),
+            'by_activity' => $byActivity,
+            'clients' => collect($rows)->sortByDesc('amount')->values()->all(),
         ];
     }
 
