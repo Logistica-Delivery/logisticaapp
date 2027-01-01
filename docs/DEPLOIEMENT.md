@@ -197,7 +197,9 @@ Une copie complète de l'application, sur le même serveur, à `https://preprod.
 mais **base, fichiers et conteneurs séparés** de la production. Elle sert à essayer chaque modification avant
 les clients.
 
-- **Fermée au public** : un code d'accès est demandé avant toute page (mémorisé 30 jours), jamais indexée.
+- **Fermée au public** : un code d'accès est demandé avant toute page (appareil reconnu 30 jours après chaque
+  visite), jamais indexée. Sans chercher le code : boutons de Logistica Direction (**Informatique**), une fois
+  `PREPROD_LINK_SECRET` rempli (`docs/DEPLOIEMENT.md` de ce dépôt-là, partie 5).
 - **Rien n'est envoyé** : WhatsApp, SMS et e-mails sont simulés (visibles dans le journal de l'application) ; ne
   connectez pas le WhatsApp de l'entreprise dans ses réglages.
 - **Erreurs** : avec le même `SENTRY_LARAVEL_DSN` que la production, elles arrivent dans Sentry sous

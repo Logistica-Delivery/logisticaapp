@@ -17,6 +17,8 @@ return [
 
     // Préproduction fermée au public : code d'accès demandé avant toute page (ignoré en production)
     'preprod_access_code' => (string) env('PREPROD_ACCESS_CODE', ''),
+    // Ou un lien signé, ouvert depuis Logistica Direction : même secret des deux côtés (vide : code seulement)
+    'preprod_link_secret' => (string) env('PREPROD_LINK_SECRET', ''),
 
     // Application Android des livreurs (page /application-livreur) : clé avec laquelle GitHub envoie l'APK compilé
     // (secret GitHub COURIER_APK_UPLOAD_TOKEN, même valeur) ; vide : aucun envoi accepté
