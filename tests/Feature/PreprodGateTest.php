@@ -76,6 +76,37 @@ class PreprodGateTest extends TestCase
         $this->getJson('/api/v1/branding', [PreprodGate::HEADER => 'mangue-2026'])->assertStatus(429);
     }
 
+    public function test_a_link_from_logistica_direction_opens_the_site_once(): void
+    {
+        config(['app.url' => 'https://preprod.test', 'platform.preprod_link_secret' => 'secret-partage']);
+        // Même signature que App\Services\PreprodLinks de Logistica Direction
+        $link = function (string $id, string $host = 'preprod.test', string $secret = 'secret-partage', int $seconds = 60): string {
+            $expires = now()->timestamp + $seconds;
+
+            return '/'.PreprodGate::PATH.'?'.http_build_query(['expire' => $expires, 'id' => $id, 'signature' => hash_hmac('sha256', "{$host}|{$expires}|{$id}", $secret)]);
+        };
+
+        foreach ([$link('a', host: 'direction-preprod.test'), $link('a', secret: 'autre'), $link('a', seconds: -1), '/'.PreprodGate::PATH.'?signature[]=x'] as $refused) {
+            $this->get($refused)->assertForbidden()->assertCookieMissing(PreprodGate::COOKIE);
+        }
+        $good = $link('a');
+        $cookie = $this->get($good)->assertRedirect('/')->getCookie(PreprodGate::COOKIE, false);
+        $this->get($good)->assertForbidden()->assertSee('déjà servi');
+
+        // Les 30 jours repartent à chaque page
+        $this->travel(20)->days();
+        $renewed = $this->withUnencryptedCookie(PreprodGate::COOKIE, $cookie->getValue())->get('/admin')->assertOk()->getCookie(PreprodGate::COOKIE, false);
+        $this->assertSame(now()->addDays(30)->timestamp, $renewed->getExpiresTime());
+    }
+
+    public function test_links_are_refused_without_a_secret(): void
+    {
+        config(['app.url' => 'https://preprod.test', 'platform.preprod_link_secret' => '']);
+        $expires = now()->timestamp + 60;
+        $signature = hash_hmac('sha256', "preprod.test|{$expires}|a", '');
+        $this->get('/'.PreprodGate::PATH."?expire={$expires}&id=a&signature={$signature}")->assertForbidden();
+    }
+
     public function test_the_return_address_stays_on_the_site(): void
     {
         $this->post('/'.PreprodGate::PATH, ['code' => 'mangue-2026', 'retour' => '//pirate.example/x'])->assertRedirect('/');
